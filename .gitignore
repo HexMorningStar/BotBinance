@@ -1,0 +1,17 @@
+# Dependencias
+node_modules/
+
+# Credenciales y configuracion local (NUNCA subir al repositorio)
+.env
+config.env
+*.env.local
+
+# Bitacora y registros
+bitacora.csv
+*.log
+
+# Sistema / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

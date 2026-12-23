@@ -1,0 +1,1145 @@
+(() => {
+  const state = {
+    status: null,
+    balances: [],
+    openOrders: [],
+    bitacora: [],
+    lastPreview: null,
+    pendingPayload: null,
+    // Grafico TradingView Lightweight Charts + WebSocket LIVE
+    chartSymbol: 'BTCUSDT',
+    chartInterval: '15m',
+    firstOpenPrice: null,
+    tvChart: null,
+    candleSeries: null,
+    volumeSeries: null,
+    priceLines: [],
+    klineWs: null,
+    klineReconnectTimer: null,
+    trackerItems: [],
+    trackerAuto: true,
+    trackerTimer: null,
+    readOnly: false,
+    soundEnabled: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showFeedback(message, type = 'ok') {
+    const box = $('feedback-box');
+    box.className = `alert alert-${type}`;
+    box.textContent = message;
+    box.classList.remove('hidden');
+  }
+
+  function hideFeedback() {
+    $('feedback-box').classList.add('hidden');
+  }
+
+  function statusPillClass(st) {
+    const s = String(st || '').toUpperCase();
+    if (['FILLED', 'SIMULACION', 'OK'].includes(s)) return 'st-ok';
+    if (['NEW', 'PARTIALLY_FILLED'].includes(s)) return 'st-info';
+    if (['CANCELED', 'EXPIRED'].includes(s)) return 'st-warn';
+    if (['ERROR', 'REJECTED'].includes(s)) return 'st-err';
+    return 'st-info';
+  }
+
+  function appendFeed(level, message) {
+    const feed = $('live-feed');
+    const empty = feed.querySelector('.empty');
+    if (empty) empty.remove();
+
+    const item = document.createElement('div');
+    item.className = 'feed-item';
+    const time = new Date().toLocaleTimeString('es-SV', { hour12: false });
+    const cls = level === 'error' ? 'text-red' : level === 'ok' ? 'text-green' : 'text-blue';
+    item.className = `feed-item ${level === 'error' ? 'feed-error' : level === 'ok' ? 'feed-ok' : ''}`;
+    item.innerHTML = `<span class="mono muted">${escapeHtml(time)}</span><span class="${cls}">${escapeHtml(message)}</span>`;
+    feed.prepend(item);
+
+    while (feed.children.length > 60) {
+      feed.lastChild.remove();
+    }
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, {
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'BinanceBotUI',
+      },
+      ...options,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Error HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  function getFormPayload() {
+    return {
+      symbol: $('input-symbol').value.trim().toUpperCase(),
+      usdtAmount: Number($('input-amount').value),
+      tpPct: Number($('input-tp').value),
+      slTriggerPct: Number($('input-sl-trigger').value),
+      slLimitPct: Number($('input-sl-limit').value),
+      limitOffsetPct: Number($('input-offset').value),
+    };
+  }
+
+  function renderStatus() {
+    const s = state.status;
+    if (!s) return;
+
+    $('prod-banner').classList.toggle('hidden', s.useTestnet);
+
+    const envBadge = $('badge-env');
+    envBadge.textContent = s.environment;
+    envBadge.className = `badge ${s.useTestnet ? 'badge-info' : 'badge-red'}`;
+
+    const modeBadge = $('badge-mode');
+    modeBadge.textContent = s.dryRun ? 'DRY_RUN (SIMULACIÓN)' : 'REAL';
+    modeBadge.className = `badge ${s.dryRun ? 'badge-green' : 'badge-warn'}`;
+
+    const keysBadge = $('badge-keys');
+    keysBadge.textContent = s.hasCredentials ? 'CLAVES OK' : 'SIN CLAVES';
+    keysBadge.className = `badge ${s.hasCredentials ? 'badge-green' : 'badge-warn'}`;
+
+    const tgBadge = $('badge-tg');
+    tgBadge.textContent = s.hasTelegram ? 'TG: ON' : 'TG: OFF';
+    tgBadge.className = `badge ${s.hasTelegram ? 'badge-green' : 'badge-neutral'}`;
+
+    const killBtn = $('btn-kill');
+    killBtn.textContent = s.killSwitch ? 'Kill Switch: ON' : 'Kill Switch: Off';
+    killBtn.classList.toggle('btn-kill-on', Boolean(s.killSwitch));
+
+    const dot = $('btn-stream').querySelector('.dot');
+    dot.className = `dot ${s.streamRunning ? 'on' : ''}`;
+    $('btn-stream-label').textContent = s.streamRunning
+      ? `Stream: On (${s.streamMode || 'ws'})`
+      : 'Stream: Off';
+
+    $('kpi-caps').textContent = `Tope orden: $${s.maxOrderUsdt} · Diario: $${s.maxDailyUsdt}`;
+    $('kpi-daily').textContent = s.summary ? `$${Number(s.summary.dailyUsedUsdt || 0).toFixed(2)}` : '$0.00';
+    $('kpi-daily-hint').textContent = `de $${s.maxDailyUsdt} USDT (${s.dryRun ? 'excl. simulaciones' : 'compras reales'})`;
+    $('kpi-logfile').textContent = s.logFile || 'bitacora.csv';
+  }
+
+  function renderBalances() {
+    const filter = $('filter-asset').value.trim().toUpperCase();
+    const tbody = $('tbody-balances');
+    const list = state.balances.filter((b) => !filter || b.asset.includes(filter));
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty">No hay saldos para mostrar</td></tr>';
+      return;
+    }
+
+    const disabledAttr = state.readOnly ? 'disabled' : '';
+    tbody.innerHTML = list
+      .map((b) => {
+        const isUsdt = b.asset === 'USDT';
+        const actions = isUsdt || Number(b.free) <= 0
+          ? '<span class="muted">—</span>'
+          : `<div class="row-actions">
+              <button class="btn btn-safe-outline btn-sm btn-protect-oco" ${disabledAttr} data-asset="${escapeHtml(b.asset)}" data-free="${escapeHtml(b.free)}" data-tip="Coloca una orden OCO (Take Profit + Stop Loss) para proteger tu saldo libre de ${escapeHtml(b.asset)}." type="button">Proteger OCO</button>
+              <button class="btn btn-danger-outline btn-sm btn-emg-sell" ${disabledAttr} data-asset="${escapeHtml(b.asset)}" data-free="${escapeHtml(b.free)}" data-tip="Cancela ventas abiertas en ${escapeHtml(b.asset)}USDT y vende todo el saldo libre a precio de mercado." type="button">Vender Emerg.</button>
+            </div>`;
+        return `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(b.asset)}</strong></td>
+          <td class="mono">${escapeHtml(b.free)}</td>
+          <td class="mono muted">${escapeHtml(b.locked)}</td>
+          <td>${actions}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  function renderOpenOrders() {
+    const tbody = $('tbody-orders');
+    if (state.openOrders.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">No hay órdenes abiertas</td></tr>';
+      return;
+    }
+
+    const disabledAttr = state.readOnly ? 'disabled' : '';
+    tbody.innerHTML = state.openOrders
+      .map(
+        (o) => `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(o.symbol)}</strong></td>
+          <td class="mono muted">${escapeHtml(o.orderId)}</td>
+          <td>${escapeHtml(o.side)} <span class="muted">${escapeHtml(o.type)}</span></td>
+          <td class="mono">${escapeHtml(o.price)}</td>
+          <td class="mono">${escapeHtml(o.stopPrice && Number(o.stopPrice) > 0 ? o.stopPrice : '—')}</td>
+          <td class="mono">${escapeHtml(o.origQty)}</td>
+          <td><span class="status-pill ${statusPillClass(o.status)}">${escapeHtml(o.status)}</span></td>
+          <td>
+            <button class="btn btn-danger-outline btn-sm btn-cancel-order" ${disabledAttr} data-symbol="${escapeHtml(o.symbol)}" data-id="${escapeHtml(o.orderId)}" data-tip="Cancela esta orden abierta en Binance (pide confirmación antes)." type="button">
+              Cancelar
+            </button>
+          </td>
+        </tr>`
+      )
+      .join('');
+  }
+
+  function renderBitacora() {
+    const tbody = $('tbody-bitacora');
+    $('kpi-logs').textContent = String(state.bitacora.length);
+
+    if (state.bitacora.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" class="empty">Sin registros en bitácora</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = state.bitacora
+      .map((r) => {
+        const shortDate = r.fecha ? r.fecha.replace('T', ' ').slice(0, 19) : '';
+        return `
+          <tr>
+            <td class="mono muted">${escapeHtml(shortDate)}</td>
+            <td class="mono"><strong>${escapeHtml(r.par)}</strong></td>
+            <td>${escapeHtml(r.lado)} <span class="muted">${escapeHtml(r.tipo)}</span></td>
+            <td class="mono">${escapeHtml(r.precio)}</td>
+            <td class="mono">${escapeHtml(r.cantidad)}</td>
+            <td class="mono">${escapeHtml(r.total_usdt)}</td>
+            <td><span class="status-pill ${statusPillClass(r.estado)}">${escapeHtml(r.estado)}</span></td>
+            <td class="mono">${escapeHtml(r.pnl_estimado || '—')}</td>
+            <td class="muted">${escapeHtml(r.nota)}</td>
+          </tr>`;
+      })
+      .join('');
+  }
+
+  function renderPreview(pv) {
+    state.lastPreview = pv;
+    $('preview-box').classList.remove('hidden');
+    $('preview-price-now').textContent = `Actual: ${pv.currentPrice}`;
+    $('pv-buy').textContent = `${pv.buyPrice} ${pv.quoteAsset}`;
+    $('pv-qty').textContent = `${pv.quantity} ${pv.baseAsset}`;
+    $('pv-total').textContent = `${pv.totalUsdt} ${pv.quoteAsset}`;
+    $('pv-filters').textContent = `${pv.stepSize} / $${pv.minAllowedUsdt}`;
+    $('pv-be').textContent = `${pv.breakEvenPrice} (~$${pv.estimatedFeesUsdt} fee)`;
+    $('pv-tp').textContent = `${pv.tpPrice} (+${pv.estimatedPnlTp} USDT neto)`;
+    $('pv-sl').textContent = `${pv.slStopPrice} / ${pv.slLimitPrice} (${pv.estimatedPnlSl} USDT neto)`;
+
+    const warnBox = $('preview-warnings');
+    if (pv.warnings && pv.warnings.length > 0) {
+      warnBox.textContent = pv.warnings.join(' ');
+      warnBox.classList.remove('hidden');
+    } else {
+      warnBox.classList.add('hidden');
+    }
+
+    if (pv.symbol !== state.chartSymbol) {
+      state.chartSymbol = pv.symbol;
+      loadCandles();
+    } else {
+      drawChart();
+    }
+  }
+
+  // ==========================================================
+  // Aviso sonoro discreto (Web Audio API, sin archivos extra)
+  // ==========================================================
+  function playChime(type = 'info') {
+    if (!state.soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = type === 'error' ? 280 : type === 'ok' ? 660 : 520;
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.26);
+    } catch (_) {}
+  }
+
+  function applyReadOnlyState() {
+    const btn = $('btn-readonly');
+    btn.textContent = state.readOnly ? 'Solo vista: ON' : 'Solo vista: Off';
+    btn.classList.toggle('btn-readonly-on', state.readOnly);
+    $('btn-execute').disabled = state.readOnly;
+    renderOpenOrders();
+    renderBalances();
+    renderTracker();
+  }
+
+  // ==========================================================
+  // Modulo Tracker en vivo de operaciones abiertas
+  // ==========================================================
+  function renderTracker() {
+    const grid = $('tracker-grid');
+    if (!grid) return;
+    const items = state.trackerItems || [];
+    $('tracker-count').textContent = String(items.length);
+
+    if (items.length === 0) {
+      grid.innerHTML =
+        '<div class="tracker-empty">No hay operaciones abiertas ni órdenes pendientes en este momento. Cuando ejecutes una compra LIMIT o una OCO, aparecerá aquí su seguimiento en vivo.</div>';
+      return;
+    }
+
+    const disabledAttr = state.readOnly ? 'disabled' : '';
+
+    grid.innerHTML = items
+      .map((it, idx) => {
+        if (it.kind === 'PENDING_BUY') {
+          const distStr =
+            it.diffPct !== null && Number.isFinite(it.diffPct)
+              ? `${it.diffPct >= 0 ? '+' : ''}${it.diffPct.toFixed(2)}%`
+              : '—';
+          return `
+            <article class="tr-card">
+              <div class="tr-top">
+                <div class="tr-pair">
+                  <strong class="mono">${escapeHtml(it.symbol)}</strong>
+                  <span class="status-pill st-info" data-tip="Orden LIMIT BUY esperando ejecutarse en Binance.">COMPRA PENDIENTE</span>
+                </div>
+                <span class="tr-pct mono text-blue" data-tip="Distancia porcentual desde el precio actual hasta tu precio límite de compra.">${distStr}</span>
+              </div>
+              <div class="tr-metrics">
+                <div class="tr-metric" data-tip="Precio límite donde quieres comprar.">
+                  <span>Precio objetivo</span>
+                  <b class="mono text-blue">${formatPrice(it.entryPrice)}</b>
+                </div>
+                <div class="tr-metric" data-tip="Último precio de mercado en Binance.">
+                  <span>Precio actual</span>
+                  <b class="mono">${formatPrice(it.currentPrice)}</b>
+                </div>
+                <div class="tr-metric" data-tip="Cantidad a comprar.">
+                  <span>Cantidad</span>
+                  <b class="mono">${escapeHtml(it.quantity)}</b>
+                </div>
+              </div>
+              <div class="tr-foot">
+                <span>ID: <b class="mono">${escapeHtml(it.orderId)}</b></span>
+                <div class="row-actions">
+                  <button class="btn btn-outline btn-sm btn-tr-chart" data-idx="${idx}" type="button" data-tip="Abrir ${escapeHtml(it.symbol)} en el gráfico con su línea de compra.">Ver gráfico</button>
+                  <button class="btn btn-danger-outline btn-sm btn-cancel-order" ${disabledAttr} data-symbol="${escapeHtml(it.symbol)}" data-id="${escapeHtml(it.orderId)}" type="button">Cancelar</button>
+                </div>
+              </div>
+            </article>`;
+        }
+
+        // Posicion abierta (con OCO o SELL abierto)
+        const isWin = it.stateLabel === 'EN_GANANCIA';
+        const isLoss = it.stateLabel === 'EN_PERDIDA';
+        const cardCls = !it.hasOco ? 'tr-warn' : isWin ? 'tr-win' : isLoss ? 'tr-loss' : '';
+        const pillCls = !it.hasOco ? 'st-warn' : isWin ? 'st-ok' : isLoss ? 'st-err' : 'st-info';
+        const pillText = !it.hasOco ? 'SIN OCO' : isWin ? 'EN GANANCIA' : isLoss ? 'EN PÉRDIDA' : 'PROTEGIDA';
+
+        const pctStr =
+          it.diffPct !== null && Number.isFinite(it.diffPct)
+            ? `${it.diffPct >= 0 ? '+' : ''}${it.diffPct.toFixed(2)}%`
+            : '—';
+        const pctCls = isWin ? 'text-green' : isLoss ? 'text-red' : 'text-blue';
+
+        const pnlNetStr =
+          it.unrealizedPnlNet !== null && Number.isFinite(it.unrealizedPnlNet)
+            ? `${it.unrealizedPnlNet >= 0 ? '+' : ''}${it.unrealizedPnlNet.toFixed(4)} USDT`
+            : '—';
+
+        const barHtml =
+          it.progressPct !== null && it.tpPrice && it.slStopPrice
+            ? `
+              <div class="tr-range-wrap" data-tip="Posición del precio actual entre Stop Loss (${formatPrice(it.slStopPrice)}) y Take Profit (${formatPrice(it.tpPrice)}). Azul = entrada, Plata = break-even.">
+                <div class="tr-range-labels mono">
+                  <span class="text-red">SL ${formatPrice(it.slStopPrice)}</span>
+                  <span class="text-silver">${it.breakEvenPrice ? `BE ${formatPrice(it.breakEvenPrice)}` : ''}</span>
+                  <span class="text-green">TP ${formatPrice(it.tpPrice)}</span>
+                </div>
+                <div class="tr-track">
+                  ${it.entryMarkerPct !== null ? `<span class="tr-marker-entry" style="left:${it.entryMarkerPct.toFixed(1)}%"></span>` : ''}
+                  ${it.beMarkerPct !== null ? `<span class="tr-marker-be" style="left:${it.beMarkerPct.toFixed(1)}%"></span>` : ''}
+                  <span class="tr-marker-now ${isWin ? 'win' : isLoss ? 'loss' : ''}" style="left:${it.progressPct.toFixed(1)}%"></span>
+                </div>
+                <div class="tr-range-labels mono">
+                  <span>Colchón SL: ${it.distanceToSlPct !== null ? `${it.distanceToSlPct.toFixed(2)}%` : '—'}</span>
+                  <span>A TP: ${it.distanceToTpPct !== null ? `${it.distanceToTpPct.toFixed(2)}%` : '—'}</span>
+                </div>
+              </div>`
+            : '';
+
+        const baseAsset = it.symbol.replace(/USDT$/, '');
+        return `
+          <article class="tr-card ${cardCls}">
+            <div class="tr-top">
+              <div class="tr-pair">
+                <strong class="mono">${escapeHtml(it.symbol)}</strong>
+                <span class="status-pill ${pillCls}">${pillText}</span>
+                ${it.orderListId ? `<span class="muted mono" style="font-size:10px;">OCO #${escapeHtml(it.orderListId)}</span>` : ''}
+              </div>
+              <span class="tr-pct mono ${pctCls}" data-tip="Porcentaje actual sobre (+) o bajo (−) tu precio de entrada (${escapeHtml(it.entrySource)}).">${pctStr}</span>
+            </div>
+
+            <div class="tr-metrics">
+              <div class="tr-metric" data-tip="Precio de compra tomado de ${escapeHtml(it.entrySource)}.">
+                <span>Entrada (${escapeHtml(it.entrySource)})</span>
+                <b class="mono text-blue">${formatPrice(it.entryPrice)}</b>
+              </div>
+              <div class="tr-metric" data-tip="Último precio de mercado en Binance.">
+                <span>Precio actual</span>
+                <b class="mono">${formatPrice(it.currentPrice)}</b>
+              </div>
+              <div class="tr-metric" data-tip="Ganancia o pérdida neta no realizada (descontando comisiones estimadas de entrada y salida).">
+                <span>PnL neto est.</span>
+                <b class="mono ${pctCls}">${pnlNetStr}</b>
+              </div>
+            </div>
+
+            ${barHtml}
+
+            <div class="tr-foot">
+              <span class="mono">Cant: <b>${escapeHtml(it.quantity)}</b> ${escapeHtml(baseAsset)}</span>
+              <div class="row-actions">
+                <button class="btn btn-outline btn-sm btn-tr-chart" data-idx="${idx}" type="button" data-tip="Ver ${escapeHtml(it.symbol)} en el gráfico con su entrada, BE, TP y SL reales.">Ver gráfico</button>
+                <button class="btn btn-danger-outline btn-sm btn-emg-sell" ${disabledAttr} data-asset="${escapeHtml(baseAsset)}" data-free="${escapeHtml(it.quantity)}" type="button" data-tip="Cancela la OCO de ${escapeHtml(it.symbol)} y vende a mercado.">Vender Emerg.</button>
+              </div>
+            </div>
+          </article>`;
+      })
+      .join('');
+  }
+
+  async function refreshTracker() {
+    try {
+      const data = await api('/api/tracker');
+      state.trackerItems = data.items || [];
+      $('tracker-updated').textContent = `Actualizado ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
+      renderTracker();
+    } catch (err) {
+      $('tracker-updated').textContent = `Error: ${err.message}`;
+    }
+  }
+
+  function startTrackerPolling() {
+    if (state.trackerTimer) clearInterval(state.trackerTimer);
+    if (!state.trackerAuto) return;
+    state.trackerTimer = setInterval(() => {
+      refreshTracker();
+    }, 5000);
+  }
+
+  // ==========================================================
+  // Grafico TradingView Lightweight Charts v5 + WebSocket LIVE
+  // ==========================================================
+  function formatPrice(val) {
+    if (!Number.isFinite(val)) return '—';
+    if (val >= 1000) return val.toFixed(2);
+    if (val >= 10) return val.toFixed(3);
+    if (val >= 1) return val.toFixed(4);
+    return val.toFixed(6);
+  }
+
+  function setLiveBadge(mode, text) {
+    const badge = $('chart-live-badge');
+    const txt = $('chart-live-text');
+    if (!badge || !txt) return;
+    badge.className = `live-badge ${mode}`;
+    txt.textContent = text;
+  }
+
+  function initTvChart() {
+    if (state.tvChart) return;
+    const container = $('tv-chart-container');
+    if (!container || !window.LightweightCharts) return;
+
+    const LWC = window.LightweightCharts;
+    const chart = LWC.createChart(container, {
+      layout: {
+        background: { type: LWC.ColorType.Solid, color: '#0d0f13' },
+        textColor: '#8a919e',
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: 'rgba(36, 41, 51, 0.55)' },
+        horzLines: { color: 'rgba(36, 41, 51, 0.55)' },
+      },
+      crosshair: {
+        mode: LWC.CrosshairMode.Normal,
+        vertLine: { color: 'rgba(138, 145, 158, 0.45)', labelBackgroundColor: '#1e222a' },
+        horzLine: { color: 'rgba(138, 145, 158, 0.45)', labelBackgroundColor: '#1e222a' },
+      },
+      rightPriceScale: {
+        borderColor: '#242933',
+        scaleMargins: { top: 0.1, bottom: 0.24 },
+      },
+      timeScale: {
+        borderColor: '#242933',
+        timeVisible: true,
+        secondsVisible: false,
+      },
+    });
+
+    const candleSeries = chart.addSeries(LWC.CandlestickSeries, {
+      upColor: '#18a572',
+      downColor: '#d94c5b',
+      borderUpColor: '#18a572',
+      borderDownColor: '#d94c5b',
+      wickUpColor: '#18a572',
+      wickDownColor: '#d94c5b',
+    });
+
+    const volumeSeries = chart.addSeries(LWC.HistogramSeries, {
+      priceFormat: { type: 'volume' },
+      priceScaleId: '',
+    });
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.8, bottom: 0 },
+    });
+
+    const ohlcTip = $('chart-ohlc');
+    chart.subscribeCrosshairMove((param) => {
+      if (!param || !param.time || !param.seriesData) {
+        ohlcTip.classList.add('hidden');
+        return;
+      }
+      const c = param.seriesData.get(candleSeries);
+      if (!c) {
+        ohlcTip.classList.add('hidden');
+        return;
+      }
+      const v = param.seriesData.get(volumeSeries);
+      const up = c.close >= c.open;
+      ohlcTip.innerHTML =
+        `O: <b>${formatPrice(c.open)}</b> · H: <b class="text-green">${formatPrice(c.high)}</b> · ` +
+        `L: <b class="text-red">${formatPrice(c.low)}</b> · C: <b class="${up ? 'text-green' : 'text-red'}">${formatPrice(c.close)}</b>` +
+        (v ? ` · Vol: <b>${Number(v.value).toFixed(2)}</b>` : '');
+      ohlcTip.classList.remove('hidden');
+    });
+
+    // Resize automatico responsivo
+    const ro = new ResizeObserver(() => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
+    });
+    ro.observe(container);
+
+    state.tvChart = chart;
+    state.candleSeries = candleSeries;
+    state.volumeSeries = volumeSeries;
+  }
+
+  function updateHeaderPrice(lastClose) {
+    if (!Number.isFinite(lastClose)) return;
+    $('chart-last-price').textContent = formatPrice(lastClose);
+    if (state.firstOpenPrice && state.firstOpenPrice > 0) {
+      const pct = ((lastClose - state.firstOpenPrice) / state.firstOpenPrice) * 100;
+      const ch = $('chart-change');
+      ch.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% (${state.chartInterval})`;
+      ch.className = `chart-change mono ${pct >= 0 ? 'text-green' : 'text-red'}`;
+    }
+  }
+
+  function drawChart() {
+    if (!state.candleSeries || !window.LightweightCharts) return;
+    const LWC = window.LightweightCharts;
+
+    // Limpia price lines anteriores
+    for (const pl of state.priceLines) {
+      try { state.candleSeries.removePriceLine(pl); } catch (_) {}
+    }
+    state.priceLines = [];
+
+    const pv = state.lastPreview;
+    if (!pv || pv.symbol !== state.chartSymbol) return;
+
+    const defs = [
+      { price: Number(pv.tpPrice), title: 'TP', color: '#18a572', style: LWC.LineStyle.Solid },
+      { price: Number(pv.breakEvenPrice), title: 'BE', color: '#a8b0be', style: LWC.LineStyle.Dashed },
+      { price: Number(pv.buyPrice), title: 'BUY', color: '#4b8fd8', style: LWC.LineStyle.Dashed },
+      { price: Number(pv.slStopPrice), title: 'SL', color: '#d94c5b', style: LWC.LineStyle.Solid },
+      { price: Number(pv.slLimitPrice), title: 'SL LIM', color: '#e5737f', style: LWC.LineStyle.Dotted },
+    ];
+
+    for (const d of defs) {
+      if (!Number.isFinite(d.price) || d.price <= 0) continue;
+      const line = state.candleSeries.createPriceLine({
+        price: d.price,
+        color: d.color,
+        lineWidth: 1,
+        lineStyle: d.style,
+        axisLabelVisible: true,
+        title: d.title,
+      });
+      state.priceLines.push(line);
+    }
+  }
+
+  function closeKlineWs() {
+    if (state.klineReconnectTimer) {
+      clearTimeout(state.klineReconnectTimer);
+      state.klineReconnectTimer = null;
+    }
+    if (state.klineWs) {
+      try {
+        state.klineWs.onclose = null;
+        state.klineWs.onerror = null;
+        state.klineWs.close();
+      } catch (_) {}
+      state.klineWs = null;
+    }
+  }
+
+  function connectKlineWs() {
+    closeKlineWs();
+    const baseWs = (state.status && state.status.wsStreamUrl) || 'wss://stream.testnet.binance.vision/ws';
+    const streamName = `${state.chartSymbol.toLowerCase()}@kline_${state.chartInterval}`;
+    const wsUrl = `${baseWs}/${streamName}`;
+
+    setLiveBadge('warn', 'CONECTANDO');
+    const ws = new WebSocket(wsUrl);
+    state.klineWs = ws;
+
+    ws.onopen = () => {
+      setLiveBadge('on', 'LIVE');
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        const k = msg.k;
+        if (!k || !state.candleSeries || !state.volumeSeries) return;
+        const timeSec = Math.floor(Number(k.t) / 1000);
+        const open = Number(k.o);
+        const high = Number(k.h);
+        const low = Number(k.l);
+        const close = Number(k.c);
+        const vol = Number(k.v);
+
+        state.candleSeries.update({ time: timeSec, open, high, low, close });
+        state.volumeSeries.update({
+          time: timeSec,
+          value: vol,
+          color: close >= open ? 'rgba(16, 185, 129, 0.32)' : 'rgba(244, 63, 94, 0.32)',
+        });
+        updateHeaderPrice(close);
+      } catch (_) {}
+    };
+
+    ws.onerror = () => {
+      setLiveBadge('warn', 'REINTENTANDO');
+    };
+
+    ws.onclose = () => {
+      if (state.klineWs === ws) {
+        setLiveBadge('warn', 'REINTENTANDO');
+        state.klineReconnectTimer = setTimeout(() => {
+          connectKlineWs();
+        }, 3000);
+      }
+    };
+  }
+
+  async function loadCandles() {
+    initTvChart();
+    const symbol = $('input-symbol').value.trim().toUpperCase() || state.chartSymbol || 'BTCUSDT';
+    state.chartSymbol = symbol;
+    $('chart-symbol').textContent = symbol;
+
+    try {
+      const data = await api(
+        `/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(state.chartInterval)}&limit=180`
+      );
+      const raw = data.candles || [];
+      if (state.candleSeries && state.volumeSeries && raw.length > 0) {
+        const candles = raw.map((c) => ({
+          time: Math.floor(c.openTime / 1000),
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        }));
+        const volumes = raw.map((c) => ({
+          time: Math.floor(c.openTime / 1000),
+          value: c.volume,
+          color: c.close >= c.open ? 'rgba(16, 185, 129, 0.32)' : 'rgba(244, 63, 94, 0.32)',
+        }));
+
+        state.candleSeries.setData(candles);
+        state.volumeSeries.setData(volumes);
+        state.firstOpenPrice = candles[0].open;
+        updateHeaderPrice(candles[candles.length - 1].close);
+        drawChart();
+        state.tvChart.timeScale().fitContent();
+      }
+      connectKlineWs();
+    } catch (err) {
+      setLiveBadge('warn', 'ERROR');
+      appendFeed('error', `Error cargando velas de ${symbol}: ${err.message}`);
+    }
+  }
+
+  async function refreshAll() {
+    try {
+      const [status, account, bitacora] = await Promise.all([
+        api('/api/status'),
+        api('/api/account'),
+        api('/api/bitacora?limit=100'),
+      ]);
+
+      state.status = status;
+      state.balances = account.balances || [];
+      state.openOrders = account.openOrders || [];
+      state.bitacora = bitacora.rows || [];
+
+      renderStatus();
+      $('kpi-usdt').textContent =
+        account.freeUsdt !== null && account.freeUsdt !== undefined
+          ? `${Number(account.freeUsdt).toFixed(2)}`
+          : 'N/A';
+      $('kpi-orders').textContent = String(state.openOrders.length);
+      $('kpi-assets-hint').textContent = `Activos con saldo: ${state.balances.length}`;
+
+      renderBalances();
+      renderOpenOrders();
+      renderBitacora();
+      await refreshTracker();
+    } catch (err) {
+      showFeedback(err.message, 'err');
+      appendFeed('error', err.message);
+    }
+  }
+
+  async function handlePreview() {
+    hideFeedback();
+    const btn = $('btn-preview');
+    btn.disabled = true;
+    try {
+      const payload = getFormPayload();
+      const pv = await api('/api/preview', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      renderPreview(pv);
+      return pv;
+    } catch (err) {
+      showFeedback(err.message, 'err');
+      return null;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function executePayload(payload) {
+    hideFeedback();
+    const btn = $('btn-execute');
+    btn.disabled = true;
+    btn.textContent = 'Ejecutando...';
+    try {
+      const result = await api('/api/execute', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (result.simulated) {
+        showFeedback(
+          `Simulación registrada: BUY ${result.quantity} ${result.symbol} @ ${result.buyPrice} | TP ${result.tpPrice} | SL ${result.slStopPrice}/${result.slLimitPrice}`,
+          'ok'
+        );
+      } else if (result.filled) {
+        showFeedback(
+          `Ejecutada y protegida con OCO (orderListId=${result.ocoOrderListId}) | Entrada prom.: ${result.avgEntryPrice}`,
+          'ok'
+        );
+      } else {
+        showFeedback(`Compra finalizó sin llenarse (estado: ${result.status}). No se creó OCO.`, 'warn');
+      }
+      await refreshAll();
+    } catch (err) {
+      showFeedback(err.message, 'err');
+      appendFeed('error', err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Ejecutar operación';
+    }
+  }
+
+  function openConfirmModal(payload, preview) {
+    state.pendingPayload = payload;
+    const isProd = !state.status.useTestnet;
+    $('modal-title').textContent = `Confirmar orden en ${state.status.environment}`;
+    $('modal-desc').textContent = isProd
+      ? 'ATENCIÓN: Estás en PRODUCCIÓN con dinero real. Revisa cada dato antes de confirmar.'
+      : 'Estás en modo REAL dentro de TESTNET (fondos ficticios).';
+    $('modal-summary').textContent =
+      `Par: ${preview.symbol}\n` +
+      `Compra LIMIT: ${preview.quantity} ${preview.baseAsset} @ ${preview.buyPrice} (${preview.totalUsdt} ${preview.quoteAsset})\n` +
+      `Break-even: ${preview.breakEvenPrice} | Comision est.: ~$${preview.estimatedFeesUsdt}\n` +
+      `Take Profit: ${preview.tpPrice} (neto +${preview.estimatedPnlTp} USDT)\n` +
+      `Stop Loss: ${preview.slStopPrice} / ${preview.slLimitPrice} (neto ${preview.estimatedPnlSl} USDT)`;
+
+    const phraseWrap = $('modal-phrase-wrap');
+    const phraseInput = $('modal-phrase-input');
+    const confirmBtn = $('modal-confirm');
+    if (isProd) {
+      const target = `COMPRAR ${payload.symbol} ${payload.usdtAmount}`;
+      $('modal-phrase-target').textContent = target;
+      phraseInput.value = '';
+      phraseWrap.classList.remove('hidden');
+      confirmBtn.disabled = true;
+      phraseInput.oninput = () => {
+        confirmBtn.disabled = phraseInput.value.trim().toUpperCase() !== target.toUpperCase();
+      };
+    } else {
+      phraseWrap.classList.add('hidden');
+      confirmBtn.disabled = false;
+    }
+
+    $('confirm-modal').classList.remove('hidden');
+  }
+
+  function closeConfirmModal() {
+    state.pendingPayload = null;
+    $('confirm-modal').classList.add('hidden');
+  }
+
+  function connectSse() {
+    const es = new EventSource('/api/events');
+    es.addEventListener('connected', () => {
+      appendFeed('info', 'Conectado al canal de eventos locales (SSE).');
+    });
+    es.addEventListener('bitacora', (ev) => {
+      try {
+        const row = JSON.parse(ev.data);
+        state.bitacora.unshift(row);
+        if (state.bitacora.length > 100) state.bitacora.pop();
+        renderBitacora();
+        appendFeed(
+          row.estado === 'ERROR' ? 'error' : 'ok',
+          `${row.estado} | ${row.par} ${row.lado} ${row.tipo} | precio=${row.precio} | cant=${row.cantidad}`
+        );
+        if (row.estado === 'FILLED') playChime('ok');
+        else if (row.estado === 'ERROR' || row.estado === 'REJECTED') playChime('error');
+      } catch (_) {}
+    });
+    es.addEventListener('log', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        appendFeed(data.level, data.message);
+      } catch (_) {}
+    });
+    es.addEventListener('stream', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (state.status) {
+          state.status.streamRunning = data.running;
+          state.status.streamMode = data.mode;
+          renderStatus();
+        }
+      } catch (_) {}
+    });
+    es.addEventListener('killSwitch', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (state.status) {
+          state.status.killSwitch = data.active;
+          renderStatus();
+        }
+      } catch (_) {}
+    });
+  }
+
+  // Event listeners
+  document.querySelectorAll('.chips').forEach((group) => {
+    const targetId = group.dataset.target;
+    group.querySelectorAll('.chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        $(targetId).value = chip.dataset.value;
+        if (targetId === 'input-symbol') {
+          state.chartSymbol = chip.dataset.value;
+          loadCandles();
+        }
+      });
+    });
+  });
+
+  // Temporalidades del grafico
+  document.querySelectorAll('.tf-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tf-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.chartInterval = btn.dataset.tf;
+      loadCandles();
+    });
+  });
+
+  $('btn-chart-refresh').addEventListener('click', loadCandles);
+  $('btn-chart-fit').addEventListener('click', () => {
+    if (state.tvChart) state.tvChart.timeScale().fitContent();
+  });
+
+  $('input-symbol').addEventListener('change', () => {
+    loadCandles();
+  });
+
+  // Test de conexion
+  $('btn-health').addEventListener('click', async () => {
+    const btn = $('btn-health');
+    btn.disabled = true;
+    try {
+      const h = await api('/api/health');
+      const msg =
+        `Conexión OK (${h.environment}) · Latencia: ${h.latencyMs}ms · Reloj offset: ${h.offsetMs}ms · ` +
+        `API Key: ${h.accountOk === true ? 'Válida' : h.accountOk === false ? 'INVÁLIDA' : 'Sin configurar'}`;
+      showFeedback(msg, h.ok ? 'ok' : 'err');
+      appendFeed(h.ok ? 'ok' : 'error', msg);
+    } catch (err) {
+      showFeedback(`Error en test de conexión: ${err.message}`, 'err');
+      appendFeed('error', err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Solo vista (read-only)
+  $('btn-readonly').addEventListener('click', () => {
+    state.readOnly = !state.readOnly;
+    applyReadOnlyState();
+    showFeedback(
+      state.readOnly
+        ? 'Modo Solo vista ACTIVADO: botones de ejecución y cancelación bloqueados.'
+        : 'Modo Solo vista desactivado.',
+      state.readOnly ? 'warn' : 'ok'
+    );
+  });
+
+  // Sonido
+  $('btn-sound').addEventListener('click', () => {
+    state.soundEnabled = !state.soundEnabled;
+    const btn = $('btn-sound');
+    btn.textContent = state.soundEnabled ? 'Sonido: ON' : 'Sonido: Off';
+    btn.classList.toggle('btn-sound-on', state.soundEnabled);
+    if (state.soundEnabled) playChime('ok');
+  });
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+      tab.classList.add('active');
+      $(`tab-${tab.dataset.tab}`).classList.add('active');
+    });
+  });
+
+  $('filter-asset').addEventListener('input', renderBalances);
+  $('btn-refresh').addEventListener('click', refreshAll);
+  $('btn-preview').addEventListener('click', handlePreview);
+
+  $('btn-kill').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/kill-switch', { method: 'POST', body: JSON.stringify({}) });
+      state.status.killSwitch = res.active;
+      renderStatus();
+      showFeedback(res.active ? 'Kill Switch ACTIVADO: compras pausadas.' : 'Kill Switch DESACTIVADO.', res.active ? 'warn' : 'ok');
+    } catch (err) {
+      showFeedback(err.message, 'err');
+    }
+  });
+
+  $('tbody-balances').addEventListener('click', async (ev) => {
+    const ocoBtn = ev.target.closest('.btn-protect-oco');
+    const sellBtn = ev.target.closest('.btn-emg-sell');
+
+    if (ocoBtn) {
+      const asset = ocoBtn.dataset.asset;
+      const free = ocoBtn.dataset.free;
+      const symbol = `${asset}USDT`;
+      const tpPct = Number(prompt(`% Take Profit para proteger ${free} ${asset} (${symbol}):`, '2.5'));
+      if (!Number.isFinite(tpPct) || tpPct <= 0) return;
+      const slTriggerPct = Number(prompt('% Stop Loss activador (caída):', '1.2'));
+      if (!Number.isFinite(slTriggerPct) || slTriggerPct <= 0) return;
+      const slLimitPct = Number((slTriggerPct + 0.2).toFixed(2));
+      ocoBtn.disabled = true;
+      try {
+        const res = await api('/api/protect-oco', {
+          method: 'POST',
+          body: JSON.stringify({ symbol, tpPct, slTriggerPct, slLimitPct, quantity: free }),
+        });
+        showFeedback(`OCO manual creada en ${symbol} (orderListId=${res.ocoOrderListId})`, 'ok');
+        await refreshAll();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+      } finally {
+        ocoBtn.disabled = false;
+      }
+      return;
+    }
+
+    if (sellBtn) {
+      const asset = sellBtn.dataset.asset;
+      const free = sellBtn.dataset.free;
+      const symbol = `${asset}USDT`;
+      if (!confirm(`EMERGENCIA: ¿Vender A MERCADO ${free} ${asset} (${symbol}) y cancelar órdenes SELL abiertas en ese par?`)) return;
+      sellBtn.disabled = true;
+      try {
+        const res = await api('/api/emergency-sell', {
+          method: 'POST',
+          body: JSON.stringify({ symbol, quantity: free }),
+        });
+        showFeedback(`Cierre de emergencia completado en ${symbol}: vendido ${res.executedQty} (${res.totalUsdt} USDT).`, 'warn');
+        await refreshAll();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+      } finally {
+        sellBtn.disabled = false;
+      }
+    }
+  });
+
+  $('btn-stream').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/stream/toggle', { method: 'POST' });
+      state.status.streamRunning = res.running;
+      state.status.streamMode = res.mode;
+      renderStatus();
+      appendFeed('info', res.running ? 'User Data Stream iniciado.' : 'User Data Stream detenido.');
+    } catch (err) {
+      showFeedback(err.message, 'err');
+      appendFeed('error', err.message);
+    }
+  });
+
+  $('order-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (state.readOnly) {
+      showFeedback('Modo Solo vista activo: desactívalo para poder ejecutar.', 'warn');
+      return;
+    }
+    const payload = getFormPayload();
+    const pv = await handlePreview();
+    if (!pv) return;
+
+    if (!pv.canExecute) {
+      showFeedback(`No se puede ejecutar: ${pv.warnings.join(' ')}`, 'err');
+      return;
+    }
+
+    if (state.status && state.status.dryRun) {
+      await executePayload(payload);
+    } else {
+      openConfirmModal(payload, pv);
+    }
+  });
+
+  $('modal-cancel').addEventListener('click', closeConfirmModal);
+  $('modal-confirm').addEventListener('click', async () => {
+    const payload = state.pendingPayload;
+    closeConfirmModal();
+    if (payload) await executePayload(payload);
+  });
+
+  $('tbody-orders').addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.btn-cancel-order');
+    if (!btn) return;
+    const symbol = btn.dataset.symbol;
+    const orderId = Number(btn.dataset.id);
+    if (!confirm(`¿Cancelar orden #${orderId} en ${symbol}?`)) return;
+    btn.disabled = true;
+    try {
+      await api('/api/cancel-order', {
+        method: 'POST',
+        body: JSON.stringify({ symbol, orderId }),
+      });
+      showFeedback(`Orden #${orderId} (${symbol}) cancelada.`, 'ok');
+      await refreshAll();
+    } catch (err) {
+      showFeedback(err.message, 'err');
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-tracker-refresh').addEventListener('click', refreshTracker);
+  $('btn-tracker-auto').addEventListener('click', () => {
+    state.trackerAuto = !state.trackerAuto;
+    $('btn-tracker-auto').textContent = state.trackerAuto ? 'Auto 5s: On' : 'Auto 5s: Off';
+    startTrackerPolling();
+  });
+
+  $('tracker-grid').addEventListener('click', async (ev) => {
+    const chartBtn = ev.target.closest('.btn-tr-chart');
+    if (chartBtn) {
+      const it = state.trackerItems[Number(chartBtn.dataset.idx)];
+      if (!it) return;
+      $('input-symbol').value = it.symbol;
+      state.chartSymbol = it.symbol;
+      state.lastPreview = {
+        symbol: it.symbol,
+        buyPrice: it.entryPrice ? formatPrice(it.entryPrice) : null,
+        breakEvenPrice: it.breakEvenPrice ? formatPrice(it.breakEvenPrice) : null,
+        tpPrice: it.tpPrice ? formatPrice(it.tpPrice) : null,
+        slStopPrice: it.slStopPrice ? formatPrice(it.slStopPrice) : null,
+        slLimitPrice: it.slLimitPrice ? formatPrice(it.slLimitPrice) : null,
+      };
+      await loadCandles();
+      document.querySelector('.chart-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    const cancelBtn = ev.target.closest('.btn-cancel-order');
+    if (cancelBtn) {
+      const symbol = cancelBtn.dataset.symbol;
+      const orderId = Number(cancelBtn.dataset.id);
+      if (!confirm(`¿Cancelar orden #${orderId} en ${symbol}?`)) return;
+      cancelBtn.disabled = true;
+      try {
+        await api('/api/cancel-order', {
+          method: 'POST',
+          body: JSON.stringify({ symbol, orderId }),
+        });
+        showFeedback(`Orden #${orderId} (${symbol}) cancelada.`, 'ok');
+        await refreshAll();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+        cancelBtn.disabled = false;
+      }
+      return;
+    }
+
+    const sellBtn = ev.target.closest('.btn-emg-sell');
+    if (sellBtn) {
+      const asset = sellBtn.dataset.asset;
+      const free = sellBtn.dataset.free;
+      const symbol = `${asset}USDT`;
+      if (!confirm(`EMERGENCIA: ¿Cancelar OCO de ${symbol} y vender A MERCADO ${free} ${asset}?`)) return;
+      sellBtn.disabled = true;
+      try {
+        const res = await api('/api/emergency-sell', {
+          method: 'POST',
+          body: JSON.stringify({ symbol, quantity: free }),
+        });
+        showFeedback(`Cierre de emergencia completado en ${symbol}: vendido ${res.executedQty} (${res.totalUsdt} USDT).`, 'warn');
+        await refreshAll();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+        sellBtn.disabled = false;
+      }
+    }
+  });
+
+  // Inicializar
+  connectSse();
+  refreshAll().finally(() => {
+    loadCandles();
+    startTrackerPolling();
+  });
+})();

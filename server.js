@@ -1,0 +1,702 @@
+/**
+ * Servidor web local (solo 127.0.0.1) para la interfaz grafica del
+ * Bot Asistente de Ejecucion - Binance Spot.
+ *
+ * No requiere dependencias extra (usa http/fs/path nativos de Node.js).
+ * Reutiliza todos los modulos y reglas de seguridad en src/.
+ * NUNCA expone BINANCE_API_KEY ni BINANCE_API_SECRET al navegador.
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { URL } = require('url');
+
+const config = require('./src/config');
+const exchange = require('./src/exchange');
+const executor = require('./src/executor');
+const logger = require('./src/logger');
+const UserDataStream = require('./src/stream');
+
+const HOST = '127.0.0.1';
+const PORT = Number(process.env.UI_PORT || 3000);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+const stream = new UserDataStream();
+
+// Clientes SSE conectados para actualizaciones en tiempo real
+const sseClients = new Set();
+
+function broadcastEvent(type, payload) {
+  const data = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(data);
+    } catch (_) {
+      sseClients.delete(res);
+    }
+  }
+}
+
+// Reenvia cada evento registrado en bitacora.csv hacia la UI en vivo
+const originalRegistrarEvento = logger.registrarEvento.bind(logger);
+logger.registrarEvento = function (entry = {}) {
+  const row = originalRegistrarEvento(entry);
+  broadcastEvent('bitacora', row);
+  return row;
+};
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, statusCode, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 1e6) {
+        reject(new Error('Payload demasiado grande.'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (_) {
+        reject(new Error('JSON invalido en la solicitud.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(res, pathname) {
+  const safePath = pathname === '/' ? '/index.html' : pathname;
+  const resolved = path.normalize(path.join(PUBLIC_DIR, safePath));
+  if (!resolved.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    return res.end('Acceso denegado');
+  }
+
+  fs.readFile(resolved, (err, content) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Archivo no encontrado');
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    res.end(content);
+  });
+}
+
+/**
+ * Calcula una vista previa exacta de la operacion sin enviar ordenes ni escribir en bitacora.
+ */
+async function calcularPreview(params) {
+  const pair = String(params.symbol || '').trim().toUpperCase();
+  const amount = Number(params.usdtAmount);
+  const tp = Number(params.tpPct);
+  const slTrigger = Number(params.slTriggerPct);
+  const slLimit =
+    params.slLimitPct !== undefined && params.slLimitPct !== ''
+      ? Number(params.slLimitPct)
+      : Number((slTrigger + 0.2).toFixed(4));
+  const offset = Number(params.limitOffsetPct || 0);
+
+  if (!pair || !/^[A-Z0-9]{5,20}$/.test(pair)) {
+    throw new Error(`Par invalido: "${params.symbol}".`);
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('El monto en USDT debe ser mayor a 0.');
+  }
+  if (!Number.isFinite(tp) || tp <= 0) {
+    throw new Error('El % de Take Profit debe ser mayor a 0.');
+  }
+  if (!Number.isFinite(slTrigger) || slTrigger <= 0 || slTrigger >= 99) {
+    throw new Error('El % Stop Loss activador debe estar entre 0 y 99.');
+  }
+  if (!Number.isFinite(slLimit) || slLimit <= slTrigger || slLimit >= 99.5) {
+    throw new Error('El % Stop Loss limite debe ser mayor al activador.');
+  }
+  if (!Number.isFinite(offset) || offset < 0 || offset >= 20) {
+    throw new Error('El % offset de compra debe estar entre 0 y 20.');
+  }
+
+  const [filters, currentPrice] = await Promise.all([
+    exchange.getSymbolFilters(pair),
+    exchange.getTickerPrice(pair),
+  ]);
+
+  const minAllowedUsdt = Math.max(
+    config.minSafetyUsdt,
+    filters.minNotional * (1 + config.notionalSafetyMargin)
+  );
+
+  const buyPriceStr = exchange.formatByStep(currentPrice * (1 - offset / 100), filters.tickSize);
+  const buyPrice = Number(buyPriceStr);
+  const qtyStr = exchange.formatByStep(amount / buyPrice, filters.stepSize);
+  const qty = Number(qtyStr);
+  const notional = qty * buyPrice;
+
+  const tpPriceStr = exchange.formatByStep(buyPrice * (1 + tp / 100), filters.tickSize);
+  const slStopPriceStr = exchange.formatByStep(buyPrice * (1 - slTrigger / 100), filters.tickSize);
+  const slLimitPriceStr = exchange.formatByStep(buyPrice * (1 - slLimit / 100), filters.tickSize);
+
+  const tpPrice = Number(tpPriceStr);
+  const slStopPrice = Number(slStopPriceStr);
+  const slLimitPrice = Number(slLimitPriceStr);
+
+  const net = executor.calcularMetricasNetas({ buyPrice, tpPrice, slLimitPrice, qty });
+  const breakEvenStr = exchange.formatByStep(net.breakEvenPrice, filters.tickSize);
+  const dailyUsedUsdt = logger.getDailyExecutedUsdt();
+
+  let freeQuote = null;
+  if (config.hasCredentials()) {
+    freeQuote = await exchange.getFreeBalance(filters.quoteAsset);
+  }
+
+  const warnings = [];
+  if (executor.isKillSwitchActive()) {
+    warnings.push('Kill Switch ACTIVO: nuevas compras pausadas.');
+  }
+  if (amount < minAllowedUsdt) {
+    warnings.push(`Monto menor al minimo seguro (${minAllowedUsdt.toFixed(2)} USDT).`);
+  }
+  if (amount > config.maxOrderUsdt) {
+    warnings.push(`Monto supera el tope por orden (${config.maxOrderUsdt} USDT).`);
+  }
+  if (!config.dryRun && dailyUsedUsdt + amount > config.maxDailyUsdt) {
+    warnings.push(`Excede tope diario (${dailyUsedUsdt.toFixed(2)} + ${amount.toFixed(2)} > ${config.maxDailyUsdt} USDT).`);
+  }
+  if (qty < filters.minQty) {
+    warnings.push(`Cantidad menor al minQty (${filters.minQty} ${filters.baseAsset}).`);
+  }
+  if (notional < filters.minNotional) {
+    warnings.push(`Total tras redondeo (${notional.toFixed(4)}) menor al MIN_NOTIONAL (${filters.minNotional}).`);
+  }
+  if (slLimitPrice >= slStopPrice) {
+    warnings.push('El limite del Stop quedo igual o mayor al activador tras redondear.');
+  }
+  if (net.netPnlTp <= 0) {
+    warnings.push('Con las comisiones estimadas, este Take Profit no supera el break-even.');
+  }
+  if (freeQuote !== null && freeQuote < amount) {
+    warnings.push(`Saldo libre insuficiente (${freeQuote.toFixed(4)} ${filters.quoteAsset}).`);
+  }
+
+  return {
+    symbol: pair,
+    baseAsset: filters.baseAsset,
+    quoteAsset: filters.quoteAsset,
+    currentPrice,
+    buyPrice: buyPriceStr,
+    quantity: qtyStr,
+    totalUsdt: notional.toFixed(4),
+    stepSize: filters.stepSize,
+    tickSize: filters.tickSize,
+    minNotional: filters.minNotional,
+    minAllowedUsdt: Number(minAllowedUsdt.toFixed(2)),
+    maxOrderUsdt: config.maxOrderUsdt,
+    maxDailyUsdt: config.maxDailyUsdt,
+    dailyUsedUsdt,
+    tpPrice: tpPriceStr,
+    slStopPrice: slStopPriceStr,
+    slLimitPrice: slLimitPriceStr,
+    breakEvenPrice: breakEvenStr,
+    estimatedFeesUsdt: net.estimatedFeesUsdt,
+    feePct: net.feePct,
+    estimatedPnlTp: net.netPnlTp,
+    estimatedPnlSl: net.netPnlSl,
+    grossPnlTp: net.grossPnlTp,
+    grossPnlSl: net.grossPnlSl,
+    freeQuote,
+    canExecute: warnings.length === 0,
+    warnings,
+  };
+}
+
+/**
+ * Proteccion anti-CSRF / anti-sitios externos para peticiones POST locales.
+ */
+function validarOrigenLocal(req) {
+  const origin = req.headers.origin;
+  if (origin) {
+    const allowed = [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`];
+    if (!allowed.includes(origin)) {
+      throw new Error('Origen no autorizado para interactuar con el servidor local.');
+    }
+  }
+  if (req.headers['x-requested-with'] !== 'BinanceBotUI') {
+    throw new Error('Falta cabecera de seguridad local (X-Requested-With).');
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url, `http://${HOST}:${PORT}`);
+  const pathname = urlObj.pathname;
+
+  try {
+    if (req.method === 'POST' && pathname.startsWith('/api/')) {
+      validarOrigenLocal(req);
+    }
+
+    // --- Stream SSE en tiempo real ---
+    if (req.method === 'GET' && pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+      });
+      res.write(`event: connected\ndata: ${JSON.stringify({ streamRunning: stream.isRunning })}\n\n`);
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    // --- Estado general (sin exponer claves) ---
+    if (req.method === 'GET' && pathname === '/api/status') {
+      return sendJson(res, 200, {
+        useTestnet: config.useTestnet,
+        environment: config.useTestnet ? 'TESTNET' : 'PRODUCCION',
+        wsStreamUrl: config.wsStreamUrl,
+        dryRun: config.dryRun,
+        hasCredentials: config.hasCredentials(),
+        hasTelegram: config.hasTelegram(),
+        minSafetyUsdt: config.minSafetyUsdt,
+        maxOrderUsdt: config.maxOrderUsdt,
+        maxDailyUsdt: config.maxDailyUsdt,
+        estimatedFeePct: config.estimatedFeePct,
+        ocoMaxRetries: config.ocoMaxRetries,
+        orderFillTimeoutSec: config.orderFillTimeoutSec,
+        killSwitch: executor.isKillSwitchActive(),
+        busy: executor.isBusy(),
+        streamRunning: stream.isRunning,
+        streamMode: stream.activeMode,
+        logFile: path.basename(config.logFile),
+        summary: logger.getSummary(),
+      });
+    }
+
+    // --- Saldos Spot y ordenes abiertas ---
+    if (req.method === 'GET' && pathname === '/api/account') {
+      if (!config.hasCredentials()) {
+        return sendJson(res, 200, {
+          hasCredentials: false,
+          balances: [],
+          openOrders: [],
+          freeUsdt: null,
+        });
+      }
+      const [balances, openOrders] = await Promise.all([
+        exchange.getAccountBalances(true),
+        exchange.getOpenOrders(),
+      ]);
+      const usdt = balances.find((b) => b.asset === 'USDT');
+      // Prioriza USDT y luego ordena por valor libre descendente
+      balances.sort((a, b) => {
+        if (a.asset === 'USDT') return -1;
+        if (b.asset === 'USDT') return 1;
+        return Number(b.free) + Number(b.locked) < Number(a.free) + Number(a.locked) ? 1 : -1;
+      });
+      return sendJson(res, 200, {
+        hasCredentials: true,
+        freeUsdt: usdt ? Number(usdt.free) : 0,
+        balances,
+        openOrders,
+      });
+    }
+
+    // --- Test de conexion (latencia, reloj y validez de API Key) ---
+    if (req.method === 'GET' && pathname === '/api/health') {
+      const start = Date.now();
+      const offsetMs = await exchange.syncTime(true);
+      const latencyMs = Date.now() - start;
+      let accountOk = null;
+      let accountError = null;
+      if (config.hasCredentials()) {
+        try {
+          await exchange.getFreeBalance('USDT');
+          accountOk = true;
+        } catch (err) {
+          accountOk = false;
+          accountError = err.message;
+        }
+      }
+      return sendJson(res, 200, {
+        ok: config.hasCredentials() ? Boolean(accountOk) : true,
+        environment: config.useTestnet ? 'TESTNET' : 'PRODUCCION',
+        latencyMs,
+        offsetMs,
+        hasCredentials: config.hasCredentials(),
+        accountOk,
+        accountError,
+      });
+    }
+
+    // --- Tracker en vivo de operaciones abiertas / posiciones activas ---
+    if (req.method === 'GET' && pathname === '/api/tracker') {
+      if (!config.hasCredentials()) {
+        return sendJson(res, 200, { hasCredentials: false, items: [], updatedAt: new Date().toISOString() });
+      }
+
+      const openOrders = await exchange.getOpenOrders();
+      if (!openOrders || openOrders.length === 0) {
+        return sendJson(res, 200, { hasCredentials: true, items: [], updatedAt: new Date().toISOString() });
+      }
+
+      // Agrupa ordenes abiertas por par
+      const bySymbol = new Map();
+      for (const o of openOrders) {
+        if (!bySymbol.has(o.symbol)) bySymbol.set(o.symbol, []);
+        bySymbol.get(o.symbol).push(o);
+      }
+
+      const csvRows = logger.leerUltimasFilas(500).reverse();
+      const feeRate = Number(config.estimatedFeePct || 0.1) / 100;
+      const items = [];
+
+      for (const [symbol, orders] of bySymbol.entries()) {
+        let currentPrice = null;
+        try {
+          currentPrice = await exchange.getTickerPrice(symbol);
+        } catch (_) {
+          currentPrice = null;
+        }
+
+        const sellOrders = orders.filter((o) => o.side === 'SELL');
+        const buyOrders = orders.filter((o) => o.side === 'BUY');
+
+        if (sellOrders.length > 0) {
+          // Busca TP (LIMIT_MAKER / LIMIT), SL (STOP_LOSS_LIMIT / STOP_LOSS)
+          const tpOrder = sellOrders.find((o) => o.type === 'LIMIT_MAKER' || o.type === 'LIMIT');
+          const slOrder = sellOrders.find((o) => o.type === 'STOP_LOSS_LIMIT' || o.type === 'STOP_LOSS');
+          const refOrder = tpOrder || slOrder || sellOrders[0];
+
+          const quantity = Number(refOrder.origQty || 0);
+          const tpPrice = tpOrder ? Number(tpOrder.price) : null;
+          const slStopPrice = slOrder ? Number(slOrder.stopPrice || 0) || null : null;
+          const slLimitPrice = slOrder ? Number(slOrder.price || 0) || null : null;
+          const orderListId =
+            refOrder.orderListId && Number(refOrder.orderListId) > 0
+              ? refOrder.orderListId
+              : null;
+
+          // Precio de entrada: primero bitacora.csv, si no myTrades de Binance
+          let entryPrice = null;
+          let entrySource = 'N/A';
+          let entryDate = null;
+
+          const buyFromCsv = csvRows.find(
+            (r) =>
+              String(r.par).toUpperCase() === symbol &&
+              String(r.lado).toUpperCase() === 'BUY' &&
+              ['FILLED', 'PARTIALLY_FILLED'].includes(String(r.estado).toUpperCase()) &&
+              Number(r.precio) > 0
+          );
+
+          if (buyFromCsv) {
+            entryPrice = Number(buyFromCsv.precio);
+            entrySource = 'bitácora';
+            entryDate = buyFromCsv.fecha;
+          } else {
+            try {
+              const trades = await exchange.signedRequest('GET', '/api/v3/myTrades', {
+                symbol,
+                limit: 10,
+              });
+              const lastBuy = Array.isArray(trades)
+                ? [...trades].reverse().find((t) => t.isBuyer)
+                : null;
+              if (lastBuy) {
+                entryPrice = Number(lastBuy.price);
+                entrySource = 'Binance';
+                entryDate = new Date(lastBuy.time).toISOString();
+              }
+            } catch (_) {
+              // ignore myTrades lookup failure
+            }
+          }
+
+          let diffPct = null;
+          let unrealizedPnlGross = null;
+          let unrealizedPnlNet = null;
+          let breakEvenPrice = null;
+          let distanceToTpPct = null;
+          let distanceToSlPct = null;
+          let progressPct = null;
+          let entryMarkerPct = null;
+          let beMarkerPct = null;
+          let stateLabel = orderListId ? 'PROTEGIDA' : 'SIN_OCO';
+
+          if (entryPrice && entryPrice > 0) {
+            breakEvenPrice = entryPrice * ((1 + feeRate) / Math.max(0.0001, 1 - feeRate));
+            if (currentPrice && currentPrice > 0) {
+              diffPct = ((currentPrice - entryPrice) / entryPrice) * 100;
+              unrealizedPnlGross = (currentPrice - entryPrice) * quantity;
+              const estFees = (entryPrice + currentPrice) * quantity * feeRate;
+              unrealizedPnlNet = unrealizedPnlGross - estFees;
+              stateLabel = unrealizedPnlNet >= 0 ? 'EN_GANANCIA' : 'EN_PERDIDA';
+            }
+          }
+
+          if (currentPrice && tpPrice) {
+            distanceToTpPct = ((tpPrice - currentPrice) / currentPrice) * 100;
+          }
+          if (currentPrice && slStopPrice) {
+            distanceToSlPct = ((currentPrice - slStopPrice) / currentPrice) * 100;
+          }
+
+          if (tpPrice && slStopPrice && tpPrice > slStopPrice && currentPrice) {
+            const span = tpPrice - slStopPrice;
+            progressPct = Math.max(0, Math.min(100, ((currentPrice - slStopPrice) / span) * 100));
+            if (entryPrice) {
+              entryMarkerPct = Math.max(0, Math.min(100, ((entryPrice - slStopPrice) / span) * 100));
+            }
+            if (breakEvenPrice) {
+              beMarkerPct = Math.max(0, Math.min(100, ((breakEvenPrice - slStopPrice) / span) * 100));
+            }
+          }
+
+          items.push({
+            kind: 'POSITION',
+            symbol,
+            quantity,
+            orderListId,
+            orderIds: sellOrders.map((o) => o.orderId),
+            entryPrice,
+            entrySource,
+            entryDate,
+            currentPrice,
+            breakEvenPrice,
+            tpPrice,
+            slStopPrice,
+            slLimitPrice,
+            diffPct,
+            unrealizedPnlGross,
+            unrealizedPnlNet,
+            distanceToTpPct,
+            distanceToSlPct,
+            progressPct,
+            entryMarkerPct,
+            beMarkerPct,
+            stateLabel,
+            hasOco: Boolean(tpOrder && slOrder),
+          });
+        }
+
+        // Tambien muestra compras LIMIT pendientes de llenarse
+        for (const b of buyOrders) {
+          const targetBuy = Number(b.price || 0);
+          const qty = Number(b.origQty || 0);
+          const distPct =
+            currentPrice && targetBuy > 0
+              ? ((targetBuy - currentPrice) / currentPrice) * 100
+              : null;
+          items.push({
+            kind: 'PENDING_BUY',
+            symbol,
+            quantity: qty,
+            orderId: b.orderId,
+            orderIds: [b.orderId],
+            entryPrice: targetBuy,
+            entrySource: 'LIMIT',
+            entryDate: b.time ? new Date(b.time).toISOString() : null,
+            currentPrice,
+            diffPct: distPct,
+            stateLabel: 'PENDIENTE_COMPRA',
+            hasOco: false,
+          });
+        }
+      }
+
+      return sendJson(res, 200, {
+        hasCredentials: true,
+        items,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    // --- Velas (klines) publicas para grafico visual ---
+    if (req.method === 'GET' && pathname === '/api/klines') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const limit = parseInt(urlObj.searchParams.get('limit') || '96', 10);
+      const candles = await exchange.getKlines(symbol, interval, limit);
+      return sendJson(res, 200, { symbol, interval, candles });
+    }
+
+    // --- Bitacora CSV ---
+    if (req.method === 'GET' && pathname === '/api/bitacora') {
+      const limit = Math.min(200, Math.max(1, parseInt(urlObj.searchParams.get('limit') || '50', 10)));
+      const rows = logger.leerUltimasFilas(limit).reverse();
+      return sendJson(res, 200, { rows });
+    }
+
+    // --- Vista previa de operacion ---
+    if (req.method === 'POST' && pathname === '/api/preview') {
+      const body = await readJsonBody(req);
+      const preview = await calcularPreview(body);
+      return sendJson(res, 200, preview);
+    }
+
+    // --- Ejecutar operacion (LIMIT BUY + OCO) ---
+    if (req.method === 'POST' && pathname === '/api/execute') {
+      const body = await readJsonBody(req);
+      broadcastEvent('log', {
+        level: 'info',
+        message: `Iniciando operacion ${String(body.symbol || '').toUpperCase()} por ${body.usdtAmount} USDT (${config.dryRun ? 'DRY_RUN' : 'REAL'})...`,
+      });
+      const result = await executor.ejecutarOperacion(body);
+      broadcastEvent('log', {
+        level: 'ok',
+        message: result.simulated
+          ? `Simulacion completada para ${result.symbol}.`
+          : result.filled
+            ? `Operacion ejecutada y protegida con OCO (${result.ocoOrderListId}).`
+            : `Orden de compra sin ejecucion (${result.status}).`,
+      });
+      return sendJson(res, 200, result);
+    }
+
+    // --- Cancelar una orden abierta ---
+    if (req.method === 'POST' && pathname === '/api/cancel-order') {
+      const body = await readJsonBody(req);
+      const symbol = String(body.symbol || '').trim().toUpperCase();
+      const orderId = Number(body.orderId);
+      if (!symbol || !Number.isFinite(orderId)) {
+        return sendJson(res, 400, { error: 'Parametros symbol y orderId son obligatorios.' });
+      }
+      const canceled = await exchange.cancelOrder(symbol, orderId);
+      logger.registrarEvento({
+        par: symbol,
+        order_id: orderId,
+        tipo: canceled.type || '',
+        lado: canceled.side || '',
+        precio: canceled.price || '',
+        cantidad: canceled.origQty || '',
+        estado: 'CANCELED',
+        nota: 'Cancelada manualmente desde interfaz web',
+      });
+      broadcastEvent('log', { level: 'ok', message: `Orden ${orderId} (${symbol}) cancelada.` });
+      return sendJson(res, 200, canceled);
+    }
+
+    // --- Toggle Kill Switch ---
+    if (req.method === 'POST' && pathname === '/api/kill-switch') {
+      const body = await readJsonBody(req);
+      const next =
+        typeof body.active === 'boolean' ? body.active : !executor.isKillSwitchActive();
+      const active = executor.setKillSwitch(next);
+      broadcastEvent('killSwitch', { active });
+      broadcastEvent('log', {
+        level: active ? 'error' : 'ok',
+        message: active ? 'Kill Switch ACTIVADO (compras pausadas).' : 'Kill Switch DESACTIVADO.',
+      });
+      return sendJson(res, 200, { active });
+    }
+
+    // --- Proteger manualmente saldo existente con OCO ---
+    if (req.method === 'POST' && pathname === '/api/protect-oco') {
+      const body = await readJsonBody(req);
+      const resOco = await executor.protegerConOco(body);
+      broadcastEvent('log', {
+        level: 'ok',
+        message: `OCO manual creada para ${resOco.symbol} (orderListId=${resOco.ocoOrderListId}).`,
+      });
+      return sendJson(res, 200, resOco);
+    }
+
+    // --- Cierre de emergencia a mercado (MARKET SELL) ---
+    if (req.method === 'POST' && pathname === '/api/emergency-sell') {
+      const body = await readJsonBody(req);
+      const resSell = await executor.cierreEmergenciaMercado(body);
+      broadcastEvent('log', {
+        level: 'error',
+        message: `Cierre de emergencia MARKET SELL ejecutado en ${resSell.symbol} (${resSell.executedQty}).`,
+      });
+      return sendJson(res, 200, resSell);
+    }
+
+    // --- Iniciar / detener User Data Stream ---
+    if (req.method === 'POST' && pathname === '/api/stream/toggle') {
+      if (stream.isRunning) {
+        await stream.stop();
+        broadcastEvent('stream', { running: false, mode: null });
+        return sendJson(res, 200, { running: false, mode: null });
+      }
+      await stream.start();
+      broadcastEvent('stream', { running: true, mode: stream.activeMode });
+      return sendJson(res, 200, { running: true, mode: stream.activeMode });
+    }
+
+    // --- Libreria local TradingView Lightweight Charts ---
+    if (req.method === 'GET' && pathname === '/vendor/lightweight-charts.js') {
+      const libPath = path.join(
+        __dirname,
+        'node_modules',
+        'lightweight-charts',
+        'dist',
+        'lightweight-charts.standalone.production.js'
+      );
+      fs.readFile(libPath, (err, content) => {
+        if (err) {
+          res.writeHead(404);
+          return res.end('Libreria lightweight-charts no encontrada');
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'public, max-age=86400',
+        });
+        res.end(content);
+      });
+      return;
+    }
+
+    // --- Archivos estaticos ---
+    if (req.method === 'GET') {
+      return serveStatic(res, pathname);
+    }
+
+    return sendJson(res, 404, { error: 'Ruta no encontrada.' });
+  } catch (err) {
+    broadcastEvent('log', { level: 'error', message: err.message });
+    return sendJson(res, 400, { error: err.message });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  const url = `http://${HOST}:${PORT}`;
+  console.log('\n============================================================');
+  console.log('   INTERFAZ GRAFICA - BOT BINANCE SPOT');
+  console.log('============================================================');
+  console.log(` URL local: ${url}`);
+  console.log(` Entorno:   ${config.useTestnet ? 'TESTNET' : 'PRODUCCION (!)'} | Modo: ${config.dryRun ? 'DRY_RUN (simulacion)' : 'REAL (!)'}`);
+  console.log(` Claves:    ${config.hasCredentials() ? 'Configuradas' : 'No configuradas'}`);
+  console.log(' (Solo accesible desde tu equipo: 127.0.0.1)');
+  console.log('============================================================\n');
+});
+
+process.on('SIGINT', async () => {
+  console.log('\nCerrando servidor y stream de forma segura...');
+  await stream.stop();
+  server.close(() => process.exit(0));
+});

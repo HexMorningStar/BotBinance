@@ -1,0 +1,95 @@
+/**
+ * Carga centralizada y validada de variables de entorno.
+ * Prioriza config.env; si no existe, carga .env.
+ * Mantiene DRY_RUN=true y USE_TESTNET=true por defecto como medida de seguridad.
+ */
+const fs = require('fs');
+const path = require('path');
+const dotenv = require('dotenv');
+
+const rootDir = path.resolve(__dirname, '..');
+const configEnvPath = path.join(rootDir, 'config.env');
+const dotEnvPath = path.join(rootDir, '.env');
+
+if (fs.existsSync(configEnvPath)) {
+  dotenv.config({ path: configEnvPath });
+} else if (fs.existsSync(dotEnvPath)) {
+  dotenv.config({ path: dotEnvPath });
+} else {
+  dotenv.config();
+}
+
+/**
+ * Convierte un valor de texto a booleano de forma segura.
+ * @param {string|undefined} value
+ * @param {boolean} defaultValue
+ * @returns {boolean}
+ */
+function parseBoolean(value, defaultValue) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return defaultValue;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'si', 'sí'].includes(normalized)) return true;
+  if (['false', '0', 'no'].includes(normalized)) return false;
+  return defaultValue;
+}
+
+/**
+ * Convierte un valor de texto a numero positivo de forma segura.
+ * @param {string|undefined} value
+ * @param {number} defaultValue
+ * @returns {number}
+ */
+function parseNumber(value, defaultValue) {
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : defaultValue;
+}
+
+const useTestnet = parseBoolean(process.env.USE_TESTNET, true);
+const dryRun = parseBoolean(process.env.DRY_RUN, true);
+
+const config = {
+  apiKey: (process.env.BINANCE_API_KEY || '').trim(),
+  apiSecret: (process.env.BINANCE_API_SECRET || '').trim(),
+  dryRun,
+  useTestnet,
+
+  // URLs oficiales de Binance Spot (Produccion vs Testnet)
+  baseUrl: useTestnet
+    ? 'https://testnet.binance.vision'
+    : 'https://api.binance.com',
+  wsStreamUrl: useTestnet
+    ? 'wss://stream.testnet.binance.vision/ws'
+    : 'wss://stream.binance.com:9443/ws',
+  wsApiUrl: useTestnet
+    ? 'wss://ws-api.testnet.binance.vision/ws-api/v3'
+    : 'wss://ws-api.binance.com:443/ws-api/v3',
+
+  recvWindow: Math.min(parseNumber(process.env.RECV_WINDOW, 5000), 60000),
+  minSafetyUsdt: Math.max(parseNumber(process.env.MIN_SAFETY_USDT, 6), 6),
+  maxOrderUsdt: Math.max(parseNumber(process.env.MAX_ORDER_USDT, 50), 6),
+  maxDailyUsdt: Math.max(parseNumber(process.env.MAX_DAILY_USDT, 200), 6),
+  estimatedFeePct: parseNumber(process.env.ESTIMATED_FEE_PCT, 0.1),
+  ocoMaxRetries: Math.max(1, Math.min(5, Math.floor(parseNumber(process.env.OCO_MAX_RETRIES, 3)))),
+  orderFillTimeoutSec: Math.max(parseNumber(process.env.ORDER_FILL_TIMEOUT_SEC, 60), 5),
+  orderPollIntervalMs: Math.max(parseNumber(process.env.ORDER_POLL_INTERVAL_MS, 2000), 500),
+  notionalSafetyMargin: parseNumber(process.env.NOTIONAL_SAFETY_MARGIN, 0.02),
+
+  telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
+  telegramChatId: (process.env.TELEGRAM_CHAT_ID || '').trim(),
+
+  logFile: path.resolve(rootDir, (process.env.LOG_FILE || 'bitacora.csv').trim()),
+  streamMode: (process.env.STREAM_MODE || 'auto').trim().toLowerCase(),
+  listenKeyKeepAliveMin: Math.max(parseNumber(process.env.LISTEN_KEY_KEEPALIVE_MIN, 30), 5),
+
+  hasCredentials() {
+    return Boolean(this.apiKey && this.apiSecret);
+  },
+
+  hasTelegram() {
+    return Boolean(this.telegramBotToken && this.telegramChatId);
+  },
+};
+
+module.exports = config;

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Asistente de Ejecución — Binance Spot</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="prod-banner" class="prod-banner hidden">
+    ATENCIÓN: ESTÁS CONECTADO A <strong>PRODUCCIÓN (DINERO REAL)</strong> · Revisa cada orden con cuidado
+  </div>
+
+  <div class="app-shell">
+    <!-- Barra superior -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" data-tip="Asistente manual para Binance Spot: calcula filtros, redondea y coloca OCO sin usar señales automáticas.">B</div>
+        <div>
+          <h1>Asistente Binance Spot</h1>
+          <p class="subtitle">Ejecución manual segura · Pasa el mouse sobre cada elemento para ver qué hace</p>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <span id="badge-env" class="badge badge-neutral tip-bottom" data-tip="Entorno activo: TESTNET usa fondos ficticios; PRODUCCION opera con dinero real.">TESTNET</span>
+        <span id="badge-mode" class="badge badge-neutral tip-bottom" data-tip="DRY_RUN solo simula el plan en bitácora. REAL sí envía órdenes al entorno indicado.">CARGANDO...</span>
+        <span id="badge-keys" class="badge badge-neutral tip-bottom" data-tip="Indica si config.env tiene BINANCE_API_KEY y BINANCE_API_SECRET configuradas (nunca se envían al navegador).">CLAVES</span>
+        <span id="badge-tg" class="badge badge-neutral tip-bottom" data-tip="Alertas por Telegram cuando se llena una compra, se crea una OCO o hay un error crítico.">TG: OFF</span>
+        <button id="btn-health" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Mide la latencia con Binance, el desfase del reloj y comprueba que tu API Key esté activa.">Test conexión</button>
+        <button id="btn-readonly" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Modo solo vista: bloquea temporalmente los botones de ejecutar, proteger, cancelar y venta de emergencia.">Solo vista: Off</button>
+        <button id="btn-sound" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Reproduce un aviso sonoro suave cuando una orden se llena (FILLED) o hay un error crítico.">Sonido: Off</button>
+        <button id="btn-kill" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Botón de pánico: pausa inmediatamente cualquier nueva compra sin cancelar tus órdenes OCO ya abiertas.">Kill Switch: Off</button>
+        <button id="btn-stream" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Activa el WebSocket User Data Stream para recibir en vivo ejecuciones, llenados parciales y cancelaciones.">
+          <span class="dot"></span>
+          <span id="btn-stream-label">Stream: Off</span>
+        </button>
+        <button id="btn-refresh" class="btn btn-outline btn-sm tip-bottom tip-right" type="button" data-tip="Vuelve a consultar saldos, órdenes abiertas y bitácora CSV desde Binance.">Actualizar</button>
+      </div>
+    </header>
+
+    <!-- Guía paso a paso -->
+    <section class="guide-bar">
+      <div class="guide-step tip-left" data-tip="Paso 1: Escribe el par (ej. BTCUSDT) y el monto en USDT respetando el mínimo seguro y el tope MAX_ORDER_USDT.">
+        <span class="step-num">1</span>
+        <div>
+          <strong>Elige par y monto</strong>
+          <span>Ej. BTCUSDT · $15 USDT</span>
+        </div>
+      </div>
+      <div class="guide-step step-tp" data-tip="Paso 2: Define tu ganancia (Take Profit %) y tu protección (Stop Loss activador % y límite % con margen extra).">
+        <span class="step-num">2</span>
+        <div>
+          <strong>Ajusta TP y SL</strong>
+          <span>Ganancia vs. límite de pérdida</span>
+        </div>
+      </div>
+      <div class="guide-step step-exec" data-tip="Paso 3: Pulsa Previsualizar plan para ver cantidad exacta redondeada hacia abajo, break-even y comisiones estimadas.">
+        <span class="step-num">3</span>
+        <div>
+          <strong>Previsualiza el plan</strong>
+          <span>Revisa break-even y filtros</span>
+        </div>
+      </div>
+      <div class="guide-step step-oco" data-tip="Paso 4: Al ejecutar, el bot compra LIMIT, espera FILLED, descuenta comisión en activo base y protege con OCO automática.">
+        <span class="step-num">4</span>
+        <div>
+          <strong>Ejecuta y protege</strong>
+          <span>LIMIT BUY → OCO automática</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Leyenda de colores -->
+    <div class="legend-bar">
+      <span class="legend-title">Código de colores:</span>
+      <span class="legend-item" data-tip="Azul: entorno Testnet, datos informativos, órdenes LIMIT de compra y estado de cuenta."><i class="swatch sw-blue"></i>Testnet / Compra / Info</span>
+      <span class="legend-item" data-tip="Verde: ganancia estimada (Take Profit), operación segura, modo simulación DRY_RUN y conexión activa."><i class="swatch sw-green"></i>Seguro / TP / DRY_RUN</span>
+      <span class="legend-item" data-tip="Ámbar: precaución, límites diarios, órdenes canceladas o modo REAL."><i class="swatch sw-amber"></i>Precaución / Límites / REAL</span>
+      <span class="legend-item" data-tip="Rojo: Stop Loss, pérdida estimada, Producción (dinero real), Kill Switch o venta de emergencia."><i class="swatch sw-red"></i>Peligro / SL / Emergencia</span>
+      <span class="legend-item" data-tip="Plata / platino: protección OCO automática, break-even y registros de auditoría en bitácora."><i class="swatch sw-silver"></i>OCO / Break-even / Bitácora</span>
+    </div>
+
+    <!-- Tarjetas resumen -->
+    <section class="kpi-grid">
+      <div class="kpi-card kpi-safe tip-left" data-tip="Saldo libre de USDT en tu billetera Spot que no está bloqueado en órdenes abiertas.">
+        <span class="kpi-label">USDT Libre <span class="help-icon">?</span></span>
+        <strong id="kpi-usdt" class="kpi-value mono text-green">—</strong>
+        <span id="kpi-caps" class="kpi-hint">Tope orden: — · Diario: —</span>
+      </div>
+      <div class="kpi-card kpi-warn" data-tip="Suma en USDT de las compras reales ejecutadas hoy (UTC) según bitacora.csv. Se compara contra MAX_DAILY_USDT.">
+        <span class="kpi-label">Usado hoy (UTC) <span class="help-icon">?</span></span>
+        <strong id="kpi-daily" class="kpi-value mono text-amber">—</strong>
+        <span id="kpi-daily-hint" class="kpi-hint">Límite diario</span>
+      </div>
+      <div class="kpi-card kpi-info" data-tip="Cantidad de órdenes activas ahora mismo en Binance Spot (LIMIT, LIMIT_MAKER o STOP_LOSS_LIMIT).">
+        <span class="kpi-label">Órdenes abiertas <span class="help-icon">?</span></span>
+        <strong id="kpi-orders" class="kpi-value mono text-blue">—</strong>
+        <span id="kpi-assets-hint" class="kpi-hint">Activos con saldo: —</span>
+      </div>
+      <div class="kpi-card kpi-violet" data-tip="Cantidad total de eventos guardados en bitacora.csv (simulaciones, compras, OCO, cancelaciones y errores).">
+        <span class="kpi-label">Registros en bitácora <span class="help-icon">?</span></span>
+        <strong id="kpi-logs" class="kpi-value mono text-silver">—</strong>
+        <span id="kpi-logfile" class="kpi-hint">bitacora.csv</span>
+      </div>
+    </section>
+
+    <!-- Modulo aparte: Tracker en vivo de operaciones abiertas -->
+    <section class="panel tracker-panel">
+      <div class="tracker-header">
+        <div class="tracker-title-group">
+          <h2>Tracker de operaciones activas</h2>
+          <span id="tracker-count" class="pill-neutral mono">0</span>
+          <span id="tracker-updated" class="muted" style="font-size: 11px;">Actualizando...</span>
+        </div>
+        <div class="chart-controls">
+          <button id="btn-tracker-auto" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Actualiza cada 5 segundos el precio actual, % sobre/bajo entrada y progreso hacia TP/SL.">Auto 5s: On</button>
+          <button id="btn-tracker-refresh" class="btn btn-outline btn-sm tip-bottom tip-right" type="button" data-tip="Refrescar tracker de posiciones ahora mismo.">↻</button>
+        </div>
+      </div>
+
+      <div id="tracker-grid" class="tracker-grid">
+        <div class="tracker-empty">No hay operaciones abiertas ni órdenes pendientes en este momento.</div>
+      </div>
+    </section>
+
+    <!-- Contenido principal -->
+    <main class="main-grid">
+      <!-- Panel izquierdo: Ticket de ejecución -->
+      <section class="panel ticket-panel">
+        <div class="panel-header">
+          <h2>Nueva operación</h2>
+          <span class="pill" data-tip="El bot nunca entra solo: solo ejecuta cuando tú presionas Ejecutar y confirmas.">Manual</span>
+        </div>
+
+        <form id="order-form" class="form">
+          <div class="field">
+            <label for="input-symbol">
+              <i class="label-dot sw-blue"></i>Par Spot
+              <span class="help-icon" data-tip="Símbolo exacto en Binance Spot (moneda base + moneda cotización). Ejemplo: BTCUSDT.">?</span>
+            </label>
+            <input id="input-symbol" type="text" value="BTCUSDT" autocomplete="off" required />
+            <div class="chips" data-target="input-symbol">
+              <button type="button" class="chip" data-value="BTCUSDT" data-tip="Seleccionar par Bitcoin / USDT">BTCUSDT</button>
+              <button type="button" class="chip" data-value="ETHUSDT" data-tip="Seleccionar par Ethereum / USDT">ETHUSDT</button>
+              <button type="button" class="chip" data-value="SOLUSDT" data-tip="Seleccionar par Solana / USDT">SOLUSDT</button>
+              <button type="button" class="chip" data-value="BNBUSDT" data-tip="Seleccionar par BNB / USDT">BNBUSDT</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="input-amount">
+              <i class="label-dot sw-green"></i>Monto en USDT
+              <span class="help-icon" data-tip="Total aproximado en USDT a invertir. Se redondeará hacia abajo para respetar el stepSize del par y debe ser mayor al mínimo seguro ($6).">?</span>
+            </label>
+            <input id="input-amount" type="number" step="0.01" min="1" value="15" required />
+            <div class="chips" data-target="input-amount">
+              <button type="button" class="chip" data-value="10" data-tip="Bloque rápido de $10 USDT">$10</button>
+              <button type="button" class="chip" data-value="15" data-tip="Bloque rápido de $15 USDT">$15</button>
+              <button type="button" class="chip" data-value="25" data-tip="Bloque rápido de $25 USDT">$25</button>
+              <button type="button" class="chip" data-value="50" data-tip="Bloque rápido de $50 USDT">$50</button>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="input-tp">
+                <i class="label-dot sw-green"></i>Take Profit (%)
+                <span class="help-icon" data-tip="Porcentaje de subida sobre tu precio de compra para vender con ganancia mediante orden LIMIT_MAKER.">?</span>
+              </label>
+              <input id="input-tp" type="number" step="0.05" min="0.05" value="2.5" required />
+            </div>
+            <div class="field">
+              <label for="input-offset">
+                <i class="label-dot sw-blue"></i>Offset LIMIT (%)
+                <span class="help-icon" data-tip="Qué porcentaje por debajo del precio actual se coloca la compra LIMIT. Usa 0 para colocarla al precio actual.">?</span>
+              </label>
+              <input id="input-offset" type="number" step="0.01" min="0" value="0.05" required />
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="input-sl-trigger">
+                <i class="label-dot sw-red"></i>SL activador (%)
+                <span class="help-icon" data-tip="Si el precio cae este porcentaje desde la compra, se dispara tu orden de venta de protección.">?</span>
+              </label>
+              <input id="input-sl-trigger" type="number" step="0.05" min="0.05" value="1.2" required />
+            </div>
+            <div class="field">
+              <label for="input-sl-limit">
+                <i class="label-dot sw-red"></i>SL límite (%)
+                <span class="help-icon" data-tip="Precio mínimo al que aceptas vender una vez se activa el SL. Debe ser mayor al activador (ej. +0.2%) para evitar que la orden quede sin llenarse.">?</span>
+              </label>
+              <input id="input-sl-limit" type="number" step="0.05" min="0.1" value="1.4" required />
+            </div>
+          </div>
+
+          <div class="actions">
+            <button id="btn-preview" class="btn btn-secondary" type="button" data-tip="Consulta precio y filtros reales en Binance y calcula el plan exacto SIN enviar ninguna orden.">Previsualizar plan</button>
+            <button id="btn-execute" class="btn btn-primary" type="submit" data-tip="En DRY_RUN registra la simulación. En modo REAL te pedirá confirmación antes de enviar la orden.">Ejecutar operación</button>
+          </div>
+        </form>
+
+        <!-- Vista previa del plan -->
+        <div id="preview-box" class="preview-box hidden">
+          <div class="preview-title">
+            <span>Plan calculado</span>
+            <span id="preview-price-now" class="mono text-blue" data-tip="Último precio ejecutado (ticker/price) leído de Binance en este instante."></span>
+          </div>
+
+          <div id="preview-warnings" class="alert alert-warn hidden"></div>
+
+          <dl class="preview-grid">
+            <div class="preview-cell cell-blue" data-tip="Precio exacto de compra redondeado al tickSize permitido por Binance.">
+              <dt>Compra LIMIT</dt>
+              <dd id="pv-buy" class="mono text-blue">—</dd>
+            </div>
+            <div class="preview-cell cell-blue" data-tip="Cantidad exacta de moneda base redondeada hacia abajo según el stepSize del par.">
+              <dt>Cantidad exacta</dt>
+              <dd id="pv-qty" class="mono">—</dd>
+            </div>
+            <div class="preview-cell cell-blue" data-tip="Total real estimado en USDT (cantidad × precio límite).">
+              <dt>Total estimado</dt>
+              <dd id="pv-total" class="mono">—</dd>
+            </div>
+            <div class="preview-cell cell-violet" data-tip="stepSize del par y monto mínimo seguro en USDT exigido por el bot.">
+              <dt>Filtros (step / min)</dt>
+              <dd id="pv-filters" class="mono text-silver">—</dd>
+            </div>
+            <div class="preview-cell cell-violet" data-tip="Precio mínimo de venta para salir empatado después de pagar comisiones de compra y venta.">
+              <dt>Break-even / Fee est.</dt>
+              <dd id="pv-be" class="mono text-silver">—</dd>
+            </div>
+            <div class="preview-cell cell-green" data-tip="Ganancia neta estimada si se llena el Take Profit (ya descontando comisiones estimadas).">
+              <dt>Take Profit (neto)</dt>
+              <dd id="pv-tp" class="mono text-green">—</dd>
+            </div>
+            <div class="preview-cell cell-red" style="grid-column: span 2;" data-tip="Activador (Stop) / precio límite y pérdida neta máxima estimada (puede variar con deslizamiento).">
+              <dt>Stop Loss (activador / límite · neto est.)</dt>
+              <dd id="pv-sl" class="mono text-red">—</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div id="feedback-box" class="alert hidden"></div>
+      </section>
+
+      <!-- Columna derecha: Gráfico de velas + Pestañas de datos -->
+      <div class="right-stack">
+        <!-- Panel de Velas (Klines) -->
+        <section class="panel chart-panel">
+          <div class="chart-header">
+            <div class="chart-title-group">
+              <h2 id="chart-symbol" class="mono">BTCUSDT</h2>
+              <span id="chart-live-badge" class="live-badge off" data-tip="Estado del WebSocket público @kline_ de Binance para actualizaciones tick a tick.">
+                <i class="live-dot"></i><span id="chart-live-text">CONECTANDO</span>
+              </span>
+              <span id="chart-last-price" class="mono chart-price text-blue">—</span>
+              <span id="chart-change" class="chart-change mono">—</span>
+            </div>
+            <div class="chart-controls">
+              <div class="tf-group" id="tf-group">
+                <button type="button" class="tf-btn" data-tf="1m" data-tip="Velas de 1 minuto (muy corto plazo)">1m</button>
+                <button type="button" class="tf-btn" data-tf="5m" data-tip="Velas de 5 minutos">5m</button>
+                <button type="button" class="tf-btn active" data-tf="15m" data-tip="Velas de 15 minutos (equilibrado)">15m</button>
+                <button type="button" class="tf-btn" data-tf="1h" data-tip="Velas de 1 hora">1h</button>
+                <button type="button" class="tf-btn" data-tf="4h" data-tip="Velas de 4 horas">4h</button>
+                <button type="button" class="tf-btn" data-tf="1d" data-tip="Velas diarias (contexto general)">1d</button>
+              </div>
+              <button id="btn-chart-fit" class="btn btn-outline btn-sm tip-bottom" type="button" data-tip="Restablece el zoom para encajar todas las velas cargadas.">Ajustar</button>
+              <button id="btn-chart-refresh" class="btn btn-outline btn-sm tip-bottom tip-right" type="button" data-tip="Recargar histórico y reconectar stream LIVE de velas.">↻</button>
+            </div>
+          </div>
+
+          <div class="chart-wrap">
+            <div id="tv-chart-container"></div>
+            <div id="chart-ohlc" class="chart-tooltip hidden mono"></div>
+          </div>
+
+          <div class="chart-legend">
+            <span class="muted">Niveles del plan (solo referencia visual, sin señales):</span>
+            <span class="legend-item" data-tip="Línea azul punteada: precio estimado de tu compra LIMIT."><i class="swatch sw-blue"></i>Compra LIMIT</span>
+            <span class="legend-item" data-tip="Línea plata punteada: break-even (empate incluyendo comisiones)."><i class="swatch sw-silver"></i>Break-even</span>
+            <span class="legend-item" data-tip="Línea verde: tu objetivo de Take Profit."><i class="swatch sw-green"></i>Take Profit</span>
+            <span class="legend-item" data-tip="Línea roja: tu Stop Loss activador (sólida) y límite (punteada)."><i class="swatch sw-red"></i>Stop Loss</span>
+          </div>
+        </section>
+
+        <section class="panel data-panel">
+        <div class="tabs">
+          <button class="tab active" data-tab="orders" type="button" data-tip="Órdenes abiertas ahora mismo en Binance Spot (incluye patas de OCO) con opción de cancelar.">Órdenes abiertas</button>
+          <button class="tab" data-tab="balances" type="button" data-tip="Tus activos con saldo mayor a 0. Incluye botones rápidos para proteger con OCO o cerrar a mercado.">Saldos Spot</button>
+          <button class="tab" data-tab="bitacora" type="button" data-tip="Historial guardado localmente en bitacora.csv con cada simulación, ejecución, comisión y error.">Bitácora CSV</button>
+          <button class="tab" data-tab="events" type="button" data-tip="Feed en vivo (SSE + WebSocket User Data Stream) con todo lo que ocurre en tiempo real.">Eventos en vivo</button>
+        </div>
+
+        <!-- Tab: Ordenes abiertas -->
+        <div id="tab-orders" class="tab-content active">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-tip="Par de trading en Binance Spot">Par</th>
+                  <th data-tip="Identificador único asignado por Binance">ID</th>
+                  <th data-tip="Dirección (BUY/SELL) y tipo de orden">Lado / Tipo</th>
+                  <th data-tip="Precio límite de la orden">Precio</th>
+                  <th data-tip="Precio activador si es orden Stop Loss">Stop</th>
+                  <th data-tip="Cantidad original de la orden">Cantidad</th>
+                  <th data-tip="Estado actual en el libro de Binance">Estado</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-orders">
+                <tr><td colspan="8" class="empty">Sin datos todavía</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Saldos Spot -->
+        <div id="tab-balances" class="tab-content">
+          <div class="toolbar">
+            <input id="filter-asset" type="text" placeholder="Filtrar activo (ej. USDT, BTC)..." />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-tip="Moneda en tu billetera Spot">Activo</th>
+                  <th data-tip="Saldo disponible para nuevas órdenes">Libre</th>
+                  <th data-tip="Saldo reservado en órdenes abiertas (ej. OCO)">Bloqueado</th>
+                  <th data-tip="Proteger el saldo con una OCO manual o vender de emergencia a mercado">Acciones rápidas</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-balances">
+                <tr><td colspan="4" class="empty">Sin datos todavía</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Bitacora CSV -->
+        <div id="tab-bitacora" class="tab-content">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-tip="Fecha y hora UTC del evento">Fecha</th>
+                  <th data-tip="Par operado">Par</th>
+                  <th data-tip="Compra/Venta y tipo de orden">Tipo / Lado</th>
+                  <th data-tip="Precio límite o promedio real">Precio</th>
+                  <th data-tip="Cantidad en moneda base">Cantidad</th>
+                  <th data-tip="Equivalente total en USDT">Total USDT</th>
+                  <th data-tip="Estado registrado">Estado</th>
+                  <th data-tip="Ganancia / pérdida neta estimada (TP / SL)">PnL est.</th>
+                  <th data-tip="Detalles adicionales del evento">Nota</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-bitacora">
+                <tr><td colspan="9" class="empty">Sin registros en bitácora</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab: Eventos en vivo -->
+        <div id="tab-events" class="tab-content">
+          <div id="live-feed" class="live-feed">
+            <div class="empty">Esperando eventos en tiempo real...</div>
+          </div>
+        </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal de confirmacion -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h3 id="modal-title">Confirmar ejecución</h3>
+      <p id="modal-desc" class="muted"></p>
+      <div id="modal-summary" class="modal-summary mono"></div>
+      <div id="modal-phrase-wrap" class="field hidden" style="margin-bottom: 14px;">
+        <label for="modal-phrase-input">Escribe <strong id="modal-phrase-target" class="mono text-red"></strong> para confirmar en PRODUCCIÓN:</label>
+        <input id="modal-phrase-input" type="text" autocomplete="off" />
+      </div>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn btn-outline" type="button">Cancelar</button>
+        <button id="modal-confirm" class="btn btn-danger" type="button">Confirmar y enviar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/lightweight-charts.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

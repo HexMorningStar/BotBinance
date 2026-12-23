@@ -1,0 +1,29 @@
+{
+  "name": "binance-spot-execution-assistant",
+  "version": "1.0.0",
+  "description": "Bot asistente de ejecución manual para Binance Spot con cálculo exacto, redondeo seguro, protección OCO, User Data Stream y bitácora CSV.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "ui": "node server.js",
+    "test:dry": "node -e \"require('./src/executor').ejecutarOperacion({ symbol: 'BTCUSDT', usdtAmount: 15, tpPct: 2, slTriggerPct: 1, slLimitPct: 1.2, limitOffsetPct: 0.1 }).then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); })\""
+  },
+  "keywords": [
+    "binance",
+    "spot",
+    "trading",
+    "execution",
+    "oco",
+    "nodejs"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "dotenv": "^16.4.7",
+    "lightweight-charts": "^5.4.0",
+    "ws": "^8.18.0"
+  }
+}
