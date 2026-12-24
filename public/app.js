@@ -388,6 +388,8 @@
     if (!grid) return;
     const items = state.trackerItems || [];
     $('tracker-count').textContent = String(items.length);
+    const navPill = $('nav-tracker-count');
+    if (navPill) navPill.textContent = String(items.length);
 
     if (items.length === 0) {
       grid.innerHTML =
@@ -1124,6 +1126,54 @@
     btn.textContent = state.soundEnabled ? 'Sonido: ON' : 'Sonido: Off';
     btn.classList.toggle('btn-sound-on', state.soundEnabled);
     if (state.soundEnabled) playChime('ok');
+  });
+
+  // Navegacion lateral (Sidebar) + drawer movil
+  const SECTION_TITLES = {
+    overview: 'Resumen y Operar',
+    tracker: 'Tracker activo',
+    orders: 'Órdenes abiertas',
+    balances: 'Saldos Spot',
+    bitacora: 'Bitácora CSV',
+    events: 'Eventos en vivo',
+  };
+
+  function closeMobileSidebar() {
+    $('sidebar')?.classList.remove('open');
+    $('sidebar-backdrop')?.classList.add('hidden');
+  }
+
+  function switchSection(name) {
+    document.querySelectorAll('.side-link').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.section === name);
+    });
+    document.querySelectorAll('.view-section').forEach((sec) => {
+      sec.classList.toggle('active', sec.id === `view-${name}`);
+    });
+    const titleEl = $('page-title');
+    if (titleEl && SECTION_TITLES[name]) titleEl.textContent = SECTION_TITLES[name];
+    closeMobileSidebar();
+    if (name === 'overview' && state.tvChart) {
+      setTimeout(() => state.tvChart.timeScale().fitContent(), 60);
+    }
+  }
+
+  document.querySelectorAll('.side-link').forEach((btn) => {
+    btn.addEventListener('click', () => switchSection(btn.dataset.section));
+  });
+
+  $('btn-menu-toggle')?.addEventListener('click', () => {
+    $('sidebar')?.classList.add('open');
+    $('sidebar-backdrop')?.classList.remove('hidden');
+  });
+  $('btn-sidebar-close')?.addEventListener('click', closeMobileSidebar);
+  $('sidebar-backdrop')?.addEventListener('click', closeMobileSidebar);
+
+  // Boton Ver grafico en Tracker tambien vuelve a Resumen y Operar
+  document.addEventListener('click', (ev) => {
+    if (ev.target.closest('.btn-tr-chart')) {
+      switchSection('overview');
+    }
   });
 
   document.querySelectorAll('.tab').forEach((tab) => {
