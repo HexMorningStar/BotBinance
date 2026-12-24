@@ -256,13 +256,24 @@ async function ejecutarOperacion({
       throw new Error('El margen de compra limite (limitOffsetPct) debe estar entre 0 y 20.');
     }
 
-    // --- Verificar tope diario ---
+    // --- Verificar tope diario y maximo de posiciones simultaneas ---
     const dailyUsedUsdt = logger.getDailyExecutedUsdt();
     if (!config.dryRun && dailyUsedUsdt + amount > config.maxDailyUsdt) {
       throw new Error(
         `Tope diario excedido: usado hoy ${dailyUsedUsdt.toFixed(2)} USDT + ${amount.toFixed(2)} USDT > ` +
           `MAX_DAILY_USDT (${config.maxDailyUsdt} USDT).`
       );
+    }
+
+    if (!config.dryRun && config.hasCredentials()) {
+      const openOrders = await exchange.getOpenOrders();
+      const activeSymbols = new Set((openOrders || []).map((o) => o.symbol));
+      if (!activeSymbols.has(pair) && activeSymbols.size >= config.maxOpenPositions) {
+        throw new Error(
+          `Límite de posiciones simultáneas alcanzado (${activeSymbols.size}/${config.maxOpenPositions}). ` +
+            `Cierra una antes de abrir ${pair}.`
+        );
+      }
     }
 
     const entorno = config.useTestnet ? 'TESTNET' : 'PRODUCCION';
@@ -878,10 +889,113 @@ async function moverSlABreakEven({ symbol, tpPrice, quantity, breakEvenPrice }) 
   }
 }
 
+/**
+ * Edita una OCO existente permitiendo ajustar libremente TP y SL (activador y limite).
+ */
+async function editarOcoCompleta({ symbol, tpPrice, slStopPrice, slLimitPrice, quantity }) {
+  if (inFlight) {
+    throw new Error('Hay otra operacion en curso. Intenta de nuevo en unos segundos.');
+  }
+  inFlight = true;
+  try {
+    const pair = String(symbol || '').trim().toUpperCase();
+    const newTp = Number(tpPrice);
+    const newSlStop = Number(slStopPrice);
+    const newSlLimit =
+      slLimitPrice !== undefined && slLimitPrice !== ''
+        ? Number(slLimitPrice)
+        : Number((newSlStop * 0.998).toFixed(8));
+
+    if (!pair) throw new Error('Debes indicar el par Spot.');
+    if (!Number.isFinite(newTp) || newTp <= 0) throw new Error('Precio TP invalido.');
+    if (!Number.isFinite(newSlStop) || newSlStop <= 0) throw new Error('Precio SL activador invalido.');
+    if (!Number.isFinite(newSlLimit) || newSlLimit <= 0 || newSlLimit >= newSlStop) {
+      throw new Error('El SL limite debe ser menor al SL activador.');
+    }
+
+    const [filters, livePrice] = await Promise.all([
+      exchange.getSymbolFilters(pair),
+      exchange.getTickerPrice(pair),
+    ]);
+
+    if (newTp <= livePrice) {
+      throw new Error(`El nuevo TP (${newTp}) debe estar POR ENCIMA del precio actual (${livePrice}).`);
+    }
+    if (newSlStop >= livePrice) {
+      throw new Error(`El nuevo SL activador (${newSlStop}) debe estar POR DEBAJO del precio actual (${livePrice}).`);
+    }
+
+    const tpStr = exchange.formatByStep(newTp, filters.tickSize);
+    const slStopStr = exchange.formatByStep(newSlStop, filters.tickSize);
+    const slLimitStr = exchange.formatByStep(newSlLimit, filters.tickSize);
+    if (Number(slLimitStr) >= Number(slStopStr)) {
+      throw new Error(`Tras redondear al tickSize (${filters.tickSize}), el SL limite quedo >= activador.`);
+    }
+
+    const open = await exchange.getOpenOrders(pair);
+    for (const o of open) {
+      if (o.side === 'SELL') {
+        try {
+          await exchange.cancelOrder(pair, o.orderId);
+        } catch (err) {
+          logger.warn(`No se pudo cancelar orden ${o.orderId}: ${err.message}`);
+        }
+      }
+    }
+
+    await sleep(350);
+    const freeBase = await exchange.getFreeBalance(filters.baseAsset);
+    const desiredQty = Number(quantity) > 0 ? Math.min(Number(quantity), freeBase) : freeBase;
+    const sellQtyStr = exchange.formatByStep(desiredQty, filters.stepSize);
+    if (Number(sellQtyStr) <= 0 || Number(sellQtyStr) < filters.minQty) {
+      throw new Error(`Saldo libre insuficiente (${sellQtyStr} ${filters.baseAsset}) tras cancelar la OCO anterior.`);
+    }
+
+    const ocoResult = await exchange.placeOcoSellOrder({
+      symbol: pair,
+      quantity: sellQtyStr,
+      tpPrice: tpStr,
+      slStopPrice: slStopStr,
+      slLimitPrice: slLimitStr,
+      listClientOrderId: makeClientId('edit'),
+    });
+
+    logger.registrarEvento({
+      par: pair,
+      order_id: ocoResult.orderListId || '',
+      tipo: 'OCO',
+      lado: 'SELL',
+      precio: tpStr,
+      cantidad: sellQtyStr,
+      total_usdt: (Number(sellQtyStr) * livePrice).toFixed(4),
+      estado: 'NEW',
+      nota: `OCO editada | TP=${tpStr} | SL=${slStopStr}/${slLimitStr}`,
+    });
+
+    await notifier.enviarAlerta(
+      `✏️ OCO actualizada: ${pair}`,
+      `OCO #${ocoResult.orderListId}\n🎯 TP: <code>${tpStr}</code>\n🛡️ SL: <code>${slStopStr} / ${slLimitStr}</code>`,
+      { rawHtml: true }
+    );
+
+    return {
+      symbol: pair,
+      ocoOrderListId: ocoResult.orderListId,
+      quantity: sellQtyStr,
+      tpPrice: tpStr,
+      slStopPrice: slStopStr,
+      slLimitPrice: slLimitStr,
+    };
+  } finally {
+    inFlight = false;
+  }
+}
+
 module.exports = {
   ejecutarOperacion,
   protegerConOco,
   moverSlABreakEven,
+  editarOcoCompleta,
   cierreEmergenciaMercado,
   calcularMetricasNetas,
   isKillSwitchActive,

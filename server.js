@@ -21,6 +21,9 @@ const analytics = require('./src/analytics');
 const alerts = require('./src/alerts');
 const notifier = require('./src/notifier');
 const telegramReporter = require('./src/telegram-reporter');
+const telegramBot = require('./src/telegram-bot');
+const performance = require('./src/performance');
+const db = require('./src/db');
 const UserDataStream = require('./src/stream');
 
 auth.validateStartupConfig();
@@ -448,6 +451,7 @@ const server = http.createServer(async (req, res) => {
         minSafetyUsdt: config.minSafetyUsdt,
         maxOrderUsdt: config.maxOrderUsdt,
         maxDailyUsdt: config.maxDailyUsdt,
+        maxOpenPositions: config.maxOpenPositions,
         estimatedFeePct: config.estimatedFeePct,
         ocoMaxRetries: config.ocoMaxRetries,
         orderFillTimeoutSec: config.orderFillTimeoutSec,
@@ -455,6 +459,8 @@ const server = http.createServer(async (req, res) => {
         busy: executor.isBusy(),
         streamRunning: stream.isRunning,
         streamMode: stream.activeMode,
+        streamHealth: stream.getHealth(),
+        sqliteEnabled: db.isEnabled(),
         logFile: path.basename(config.logFile),
         summary: logger.getSummary(),
       });
@@ -514,6 +520,30 @@ const server = http.createServer(async (req, res) => {
         accountOk,
         accountError,
       });
+    }
+
+    // --- Rendimiento real acumulado (FIFO sobre myTrades) ---
+    if (req.method === 'GET' && pathname === '/api/performance') {
+      const report = await performance.computePerformanceReport();
+      return sendJson(res, 200, report);
+    }
+
+    // --- Comision real por par (/sapi/v1/asset/tradeFee) ---
+    if (req.method === 'GET' && pathname === '/api/fee') {
+      const sym = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const fee = await exchange.getTradeFee(sym);
+      return sendJson(res, 200, fee);
+    }
+
+    // --- Editar OCO completa (TP + SL) ---
+    if (req.method === 'POST' && pathname === '/api/edit-oco') {
+      const body = await readJsonBody(req);
+      const resEdit = await executor.editarOcoCompleta(body);
+      broadcastEvent('log', {
+        level: 'ok',
+        message: `OCO editada en ${resEdit.symbol} (TP=${resEdit.tpPrice} | SL=${resEdit.slStopPrice}/${resEdit.slLimitPrice}).`,
+      });
+      return sendJson(res, 200, resEdit);
     }
 
     // --- Alertas personalizadas de precio y evaluacion posterior (+4h / +24h) ---
@@ -1109,16 +1139,18 @@ server.listen(PORT, HOST, () => {
   }
   console.log('============================================================\n');
 
-  // Auto-iniciar User Data Stream si hay credenciales y Telegram activo (para alertas TP/SL al instante)
+  // Auto-iniciar User Data Stream y comandos Telegram si hay credenciales y Telegram activo
   if (config.hasCredentials() && config.hasTelegram()) {
     stream.start().catch((err) => {
       logger.warn(`No se pudo auto-iniciar User Data Stream: ${err.message}`);
     });
+    telegramBot.start(async () => lastTrackerItems, stream);
   }
 });
 
 async function shutdown(signal) {
   console.log(`\nRecibido ${signal}. Cerrando servidor y stream de forma segura...`);
+  telegramBot.stop();
   await stream.stop();
   server.close(() => process.exit(0));
 }
@@ -1165,6 +1197,16 @@ setInterval(async () => {
     }
 
     if (!config.hasTelegram()) return;
+
+    // 3b. Watchdog del User Data Stream (>5 min caido -> alerta Telegram)
+    const health = stream.getHealth();
+    if (health.downForSec >= 300 && !stream.downAlertSent) {
+      stream.downAlertSent = true;
+      await notifier.enviarAlerta(
+        '⚠️ User Data Stream caído',
+        `Lleva ${Math.round(health.downForSec / 60)} min desconectado. Reintentando automáticamente.`
+      );
+    }
 
     // 4. Aviso unico cuando una posicion abierta supera su Break-even
     for (const it of lastTrackerItems) {

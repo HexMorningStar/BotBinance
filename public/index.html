@@ -52,6 +52,10 @@
           <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
           <span class="side-text">Bitácora CSV</span>
         </button>
+        <button class="side-link" data-section="performance" type="button" title="Rendimiento real">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 4 5-6"/></svg>
+          <span class="side-text">Rendimiento</span>
+        </button>
         <button class="side-link" data-section="events" type="button" title="Eventos en vivo">
           <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span class="side-text">Eventos en vivo</span>
@@ -78,6 +82,7 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="side-sync mono" id="side-stream-health">Stream: —</div>
         <div class="side-sync mono" id="side-sync">Sync: —</div>
         <div class="side-status-grid">
           <span id="badge-keys" class="badge badge-neutral" data-tip="Indica si config.env tiene las claves API de Binance.">CLAVES</span>
@@ -544,6 +549,54 @@
           </div>
         </section>
 
+        <!-- Vista: Rendimiento real acumulado (FIFO sobre /api/v3/myTrades) -->
+        <section id="view-performance" class="view-section">
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-safe">
+              <span class="kpi-label">PnL neto real</span>
+              <strong id="perf-total-pnl" class="kpi-value mono">—</strong>
+              <span id="perf-trades-count" class="kpi-hint">0 operaciones cerradas</span>
+            </div>
+            <div class="kpi-card kpi-info">
+              <span class="kpi-label">Win Rate</span>
+              <strong id="perf-winrate" class="kpi-value mono">—</strong>
+              <span id="perf-winloss" class="kpi-hint">0 G / 0 P</span>
+            </div>
+            <div class="kpi-card kpi-warn">
+              <span class="kpi-label">Ganancia / Pérdida media</span>
+              <strong id="perf-avg" class="kpi-value mono" style="font-size: 16px;">—</strong>
+              <span id="perf-dd" class="kpi-hint">Max drawdown: —</span>
+            </div>
+            <div class="kpi-card kpi-violet">
+              <span class="kpi-label">Comisiones reales pagadas</span>
+              <strong id="perf-fees" class="kpi-value mono" style="font-size: 14px;">—</strong>
+              <span class="kpi-hint">Según myTrades</span>
+            </div>
+          </div>
+
+          <div class="panel" style="border-top: 3px solid var(--duck);">
+            <div class="panel-header">
+              <h2>Curva de rendimiento acumulado</h2>
+              <button id="btn-perf-refresh" class="btn btn-outline btn-sm" type="button">Actualizar</button>
+            </div>
+            <div id="perf-chart-wrap" style="width:100%; height:220px;"></div>
+          </div>
+
+          <div class="panel data-panel">
+            <div class="panel-header"><h2>Operaciones cerradas (FIFO)</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Cierre</th><th>Par</th><th>Cant.</th><th>Entrada</th><th>Salida</th><th>Fee</th><th>PnL neto</th><th>%</th></tr>
+                </thead>
+                <tbody id="tbody-performance">
+                  <tr><td colspan="8" class="empty">Pulsa Actualizar o ejecuta tu primera operación cerrada.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <!-- Vista: Eventos en vivo -->
         <section id="view-events" class="view-section">
           <div class="panel data-panel">
@@ -610,6 +663,38 @@
         </form>
       </div>
       <div id="sec-feedback" class="alert hidden"></div>
+    </div>
+  </div>
+
+  <!-- Modal Editar OCO completa (TP + SL) -->
+  <div id="edit-oco-modal" class="modal-backdrop hidden">
+    <div class="modal" style="border-top-color: var(--duck); max-width: 440px;">
+      <div class="panel-header" style="margin-bottom: 10px;">
+        <h3 style="margin: 0;">Ajustar OCO · <span id="edit-oco-symbol" class="mono"></span></h3>
+        <button id="edit-oco-close" class="btn btn-outline btn-sm" type="button">Cerrar</button>
+      </div>
+      <form id="edit-oco-form" class="form">
+        <input id="edit-oco-qty" type="hidden" />
+        <div class="field">
+          <label for="edit-oco-tp">Nuevo Take Profit (precio)</label>
+          <input id="edit-oco-tp" type="number" step="0.00000001" required />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="edit-oco-sl">Nuevo SL activador</label>
+            <input id="edit-oco-sl" type="number" step="0.00000001" required />
+          </div>
+          <div class="field">
+            <label for="edit-oco-sl-lim">Nuevo SL límite</label>
+            <input id="edit-oco-sl-lim" type="number" step="0.00000001" required />
+          </div>
+        </div>
+        <p class="subtitle">Cancela la OCO actual y coloca la nueva inmediatamente con la cantidad libre.</p>
+        <div class="modal-actions">
+          <button id="edit-oco-cancel" class="btn btn-outline" type="button">Cancelar</button>
+          <button id="edit-oco-submit" class="btn btn-primary" type="submit">Guardar OCO</button>
+        </div>
+      </form>
     </div>
   </div>
 

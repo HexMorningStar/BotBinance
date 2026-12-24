@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const db = require('./db');
 
 const CSV_HEADERS = [
   'fecha',
@@ -144,6 +145,7 @@ function registrarEvento(entry = {}) {
 
   const csvLine = CSV_HEADERS.map((key) => escapeCsvValue(row[key])).join(',');
   fs.appendFileSync(config.logFile, `${csvLine}\n`, 'utf8');
+  db.insertEvent(row);
 
   const color =
     row.estado === 'FILLED' || row.estado === 'SIMULACION'

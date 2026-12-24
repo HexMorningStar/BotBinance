@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "ui": "node server.js",
+    "test": "node --test",
     "test:dry": "node -e \"require('./src/executor').ejecutarOperacion({ symbol: 'BTCUSDT', usdtAmount: 15, tpPct: 2, slTriggerPct: 1, slLimitPct: 1.2, limitOffsetPct: 0.1 }).then(() => process.exit(0)).catch(e => { console.error(e.message); process.exit(1); })\""
   },
   "keywords": [

@@ -53,6 +53,10 @@
     trackerTimer: null,
     freeUsdt: null,
     lastContext: null,
+    multiWs: null,
+    multiWsKey: '',
+    perfChart: null,
+    perfSeries: null,
     readOnly: false,
     soundEnabled: false,
     lastChartPrice: null,
@@ -209,8 +213,19 @@
     const cfgStrip = $('cfg-strip');
     if (cfgStrip) {
       cfgStrip.textContent =
-        `MAX_ORDER_USDT=$${s.maxOrderUsdt} · MAX_DAILY_USDT=$${s.maxDailyUsdt} · ` +
-        `FEE=${s.estimatedFeePct}%/lado · OCO_RETRIES=${s.ocoMaxRetries} · TIMEOUT=${s.orderFillTimeoutSec}s`;
+        `MAX_ORDER=$${s.maxOrderUsdt} · MAX_DAILY=$${s.maxDailyUsdt} · MAX_OPEN=${s.maxOpenPositions || 3} · ` +
+        `FEE=${s.estimatedFeePct}%/lado · OCO_RETRIES=${s.ocoMaxRetries} · DB=${s.sqliteEnabled ? 'SQLite+CSV' : 'CSV'}`;
+    }
+
+    const shEl = $('side-stream-health');
+    if (shEl && s.streamHealth) {
+      const h = s.streamHealth;
+      shEl.textContent = h.running
+        ? `Stream: OK${h.lastEventAgoSec !== null ? ` · ${h.lastEventAgoSec}s` : ''}`
+        : h.downForSec > 0
+          ? `Stream: OFF (${h.downForSec}s)`
+          : 'Stream: OFF';
+      shEl.className = `side-sync mono ${h.running ? 'text-green' : h.downForSec > 120 ? 'text-red' : ''}`;
     }
 
     const logoutBtn = $('btn-logout');
@@ -637,6 +652,7 @@
               <span class="mono">Cant: <b>${escapeHtml(it.quantity)}</b> ${escapeHtml(baseAsset)}</span>
               <div class="row-actions">
                 ${canMoveBe ? `<button class="btn btn-safe-outline btn-sm btn-move-be" ${disabledAttr} data-idx="${idx}" type="button" data-tip="Cancela la OCO actual y coloca una nueva subiendo el Stop Loss al Break-even (${formatPrice(it.breakEvenPrice)}) para asegurar la operación sin pérdida.">SL a BE</button>` : ''}
+                ${it.hasOco ? `<button class="btn btn-outline btn-sm btn-edit-oco" ${disabledAttr} data-idx="${idx}" type="button" title="Ajustar TP y SL de esta OCO.">Ajustar OCO</button>` : ''}
                 <button class="btn btn-outline btn-sm btn-tr-chart" data-idx="${idx}" type="button" data-tip="Ver ${escapeHtml(it.symbol)} en el gráfico con su entrada, BE, TP y SL reales.">Ver gráfico</button>
                 <button class="btn btn-danger-outline btn-sm btn-emg-sell" ${disabledAttr} data-asset="${escapeHtml(baseAsset)}" data-free="${escapeHtml(it.quantity)}" type="button" data-tip="Cancela la OCO de ${escapeHtml(it.symbol)} y vende a mercado.">Vender Emerg.</button>
               </div>
@@ -652,8 +668,101 @@
       state.trackerItems = data.items || [];
       $('tracker-updated').textContent = `Actualizado ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
       renderTracker();
+      syncMultiStream();
     } catch (err) {
       $('tracker-updated').textContent = `Error: ${err.message}`;
+    }
+  }
+
+  function syncMultiStream() {
+    const syms = [...new Set((state.trackerItems || []).map((i) => i.symbol).filter(Boolean))].sort();
+    const key = syms.join(',');
+    if (key === state.multiWsKey) return;
+    state.multiWsKey = key;
+
+    if (state.multiWs) {
+      try { state.multiWs.close(); } catch (_) {}
+      state.multiWs = null;
+    }
+    if (syms.length === 0) return;
+
+    const baseWs = (state.status && state.status.wsStreamUrl) || 'wss://stream.binance.com:9443/ws';
+    const combinedBase = baseWs.replace(/\/ws$/, '/stream?streams=');
+    const streams = syms.map((s) => `${s.toLowerCase()}@miniTicker`).join('/');
+    const ws = new WebSocket(`${combinedBase}${streams}`);
+    state.multiWs = ws;
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        const d = msg.data || msg;
+        if (d && d.s && d.c) {
+          updateTrackerLivePrice(String(d.s).toUpperCase(), Number(d.c));
+        }
+      } catch (_) {}
+    };
+  }
+
+  async function loadPerformance() {
+    const tbody = $('tbody-performance');
+    if (!tbody) return;
+    try {
+      const p = await api('/api/performance');
+      if (!p || !p.available) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty">Configura tus claves API para ver el rendimiento real.</td></tr>';
+        return;
+      }
+      const pnlEl = $('perf-total-pnl');
+      pnlEl.textContent = `${p.totalNetPnl >= 0 ? '+' : ''}$${p.totalNetPnl.toFixed(4)}`;
+      pnlEl.className = `kpi-value mono ${p.totalNetPnl > 0 ? 'text-green' : p.totalNetPnl < 0 ? 'text-red' : ''}`;
+      $('perf-trades-count').textContent = `${p.totalClosed} operaciones cerradas`;
+      $('perf-winrate').textContent = p.winRatePct !== null ? `${p.winRatePct}%` : '—';
+      $('perf-winloss').textContent = `${p.wins} G / ${p.losses} P`;
+      $('perf-avg').textContent = `+$${p.avgWin.toFixed(3)} / $${p.avgLoss.toFixed(3)}`;
+      $('perf-dd').textContent = `Max drawdown: $${p.maxDrawdown.toFixed(4)}`;
+      const feeStr = Object.entries(p.feesByAsset || {}).map(([a, v]) => `${v} ${a}`).join(' · ');
+      $('perf-fees').textContent = feeStr || '0';
+
+      if ((p.recentClosed || []).length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty">Aún no hay operaciones cerradas emparejadas (BUY → SELL).</td></tr>';
+      } else {
+        tbody.innerHTML = p.recentClosed
+          .map((c) => `
+            <tr>
+              <td class="mono muted">${escapeHtml(c.sellTime.replace('T', ' ').slice(0, 19))}</td>
+              <td class="mono"><strong>${escapeHtml(c.symbol)}</strong></td>
+              <td class="mono">${escapeHtml(c.qty)}</td>
+              <td class="mono">${formatPrice(c.entryPrice)}</td>
+              <td class="mono">${formatPrice(c.exitPrice)}</td>
+              <td class="mono text-amber">$${c.feesUsdt.toFixed(4)}</td>
+              <td class="mono ${c.netPnl >= 0 ? 'text-green' : 'text-red'}"><b>${c.netPnl >= 0 ? '+' : ''}$${c.netPnl.toFixed(4)}</b></td>
+              <td class="mono ${c.netPct >= 0 ? 'text-green' : 'text-red'}">${c.netPct >= 0 ? '+' : ''}${c.netPct.toFixed(2)}%</td>
+            </tr>`)
+          .join('');
+      }
+
+      const wrap = $('perf-chart-wrap');
+      if (wrap && window.LightweightCharts && (p.equityCurve || []).length > 0) {
+        const LWC = window.LightweightCharts;
+        if (!state.perfChart) {
+          state.perfChart = LWC.createChart(wrap, {
+            layout: { background: { type: LWC.ColorType.Solid, color: '#ffffff' }, textColor: '#475467', fontSize: 11 },
+            grid: { vertLines: { color: '#f2f4f7' }, horzLines: { color: '#eaecf0' } },
+            rightPriceScale: { borderColor: '#e4e7ec' },
+            timeScale: { borderColor: '#e4e7ec', timeVisible: true },
+          });
+          state.perfSeries = state.perfChart.addSeries(LWC.AreaSeries, {
+            lineColor: '#0d0d0d',
+            topColor: 'rgba(250, 204, 21, 0.45)',
+            bottomColor: 'rgba(250, 204, 21, 0.04)',
+            lineWidth: 2,
+          });
+        }
+        state.perfSeries.setData(p.equityCurve);
+        state.perfChart.timeScale().fitContent();
+      }
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty text-red">${escapeHtml(err.message)}</td></tr>`;
     }
   }
 
@@ -1557,6 +1666,7 @@
     orders: 'Órdenes abiertas',
     balances: 'Saldos Spot',
     bitacora: 'Bitácora CSV',
+    performance: 'Rendimiento real',
     events: 'Eventos en vivo',
   };
 
@@ -1576,7 +1686,9 @@
     if (titleEl && SECTION_TITLES[name]) titleEl.textContent = SECTION_TITLES[name];
     closeMobileSidebar();
     if (name === 'overview' && state.tvChart) {
-      setTimeout(() => state.tvChart.timeScale().fitContent(), 60);
+      setTimeout(() => setIdealChartView(), 60);
+    } else if (name === 'performance') {
+      loadPerformance();
     }
   }
 
@@ -1890,7 +2002,53 @@
     startTrackerPolling();
   });
 
+  $('btn-perf-refresh')?.addEventListener('click', loadPerformance);
+
+  // Modal Editar OCO completa
+  function closeEditOcoModal() {
+    $('edit-oco-modal')?.classList.add('hidden');
+  }
+  $('edit-oco-close')?.addEventListener('click', closeEditOcoModal);
+  $('edit-oco-cancel')?.addEventListener('click', closeEditOcoModal);
+  $('edit-oco-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = $('edit-oco-submit');
+    btn.disabled = true;
+    try {
+      const symbol = $('edit-oco-symbol').textContent;
+      const res = await api('/api/edit-oco', {
+        method: 'POST',
+        body: JSON.stringify({
+          symbol,
+          quantity: Number($('edit-oco-qty').value),
+          tpPrice: Number($('edit-oco-tp').value),
+          slStopPrice: Number($('edit-oco-sl').value),
+          slLimitPrice: Number($('edit-oco-sl-lim').value),
+        }),
+      });
+      closeEditOcoModal();
+      showToast(`OCO actualizada en ${symbol} (#${res.ocoOrderListId})`, 'ok');
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $('tracker-grid').addEventListener('click', async (ev) => {
+    const editBtn = ev.target.closest('.btn-edit-oco');
+    if (editBtn) {
+      const it = state.trackerItems[Number(editBtn.dataset.idx)];
+      if (!it) return;
+      $('edit-oco-symbol').textContent = it.symbol;
+      $('edit-oco-qty').value = it.quantity;
+      $('edit-oco-tp').value = it.tpPrice || '';
+      $('edit-oco-sl').value = it.slStopPrice || '';
+      $('edit-oco-sl-lim').value = it.slLimitPrice || '';
+      $('edit-oco-modal')?.classList.remove('hidden');
+      return;
+    }
     const chartBtn = ev.target.closest('.btn-tr-chart');
     if (chartBtn) {
       const it = state.trackerItems[Number(chartBtn.dataset.idx)];

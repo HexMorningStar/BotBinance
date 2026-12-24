@@ -22,6 +22,23 @@ class UserDataStream {
     this.isRunning = false;
     this.reconnectAttempt = 0;
     this.activeMode = null;
+    this.lastEventAt = null;
+    this.connectedAt = null;
+    this.disconnectedAt = null;
+    this.downAlertSent = false;
+  }
+
+  getHealth() {
+    const now = Date.now();
+    return {
+      running: this.isRunning,
+      mode: this.activeMode,
+      connectedAt: this.connectedAt ? new Date(this.connectedAt).toISOString() : null,
+      lastEventAt: this.lastEventAt ? new Date(this.lastEventAt).toISOString() : null,
+      lastEventAgoSec: this.lastEventAt ? Math.floor((now - this.lastEventAt) / 1000) : null,
+      downForSec: this.disconnectedAt ? Math.floor((now - this.disconnectedAt) / 1000) : 0,
+      reconnectAttempt: this.reconnectAttempt,
+    };
   }
 
   /**
@@ -151,6 +168,13 @@ class UserDataStream {
         if (msg.id && String(msg.id).startsWith('sub-')) {
           if (msg.status === 200) {
             this.reconnectAttempt = 0;
+            this.connectedAt = Date.now();
+            this.lastEventAt = Date.now();
+            if (this.downAlertSent) {
+              this.downAlertSent = false;
+              notifier.enviarAlerta('✅ User Data Stream recuperado', 'Las alertas instantáneas de TP/SL vuelven a estar activas.').catch(() => {});
+            }
+            this.disconnectedAt = null;
             logger.ok(`User Data Stream activo (Spot WebSocket API | ${config.useTestnet ? 'TESTNET' : 'PRODUCCION'}).`);
             if (!settled) {
               settled = true;
@@ -254,6 +278,7 @@ class UserDataStream {
 
   _scheduleReconnect() {
     if (this.isStopping) return;
+    if (!this.disconnectedAt) this.disconnectedAt = Date.now();
     this.reconnectAttempt += 1;
     const delaySec = Math.min(30, 2 ** Math.min(this.reconnectAttempt, 5));
     logger.warn(`User Data Stream desconectado. Reconectando en ${delaySec}s (intento #${this.reconnectAttempt})...`);
@@ -270,6 +295,7 @@ class UserDataStream {
    */
   _handleEvent(event) {
     if (!event || !event.e) return;
+    this.lastEventAt = Date.now();
 
     if (event.e === 'executionReport') {
       const symbol = event.s;

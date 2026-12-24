@@ -405,6 +405,47 @@ async function getAccountBalances(onlyNonZero = true) {
   return balances.filter((b) => Number(b.free) > 0 || Number(b.locked) > 0);
 }
 
+const tradeFeeCache = new Map();
+
+/**
+ * Consulta la comision real del par en /sapi/v1/asset/tradeFee (solo Produccion).
+ * Si falla o es Testnet, devuelve el valor estimado de config.env.
+ */
+async function getTradeFee(symbol) {
+  const pair = String(symbol || '').trim().toUpperCase();
+  const cached = tradeFeeCache.get(pair);
+  if (cached && Date.now() - cached.fetchedAt < 6 * 60 * 60 * 1000) {
+    return cached.data;
+  }
+
+  const fallback = {
+    symbol: pair,
+    makerPct: config.estimatedFeePct,
+    takerPct: config.estimatedFeePct,
+    source: 'config',
+  };
+
+  if (config.useTestnet || !config.hasCredentials()) {
+    return fallback;
+  }
+
+  try {
+    const res = await signedRequest('GET', '/sapi/v1/asset/tradeFee', { symbol: pair });
+    const row = Array.isArray(res) ? res.find((r) => r.symbol === pair) || res[0] : null;
+    if (!row) return fallback;
+    const data = {
+      symbol: pair,
+      makerPct: Number((Number(row.makerCommission) * 100).toFixed(4)),
+      takerPct: Number((Number(row.takerCommission) * 100).toFixed(4)),
+      source: 'binance',
+    };
+    tradeFeeCache.set(pair, { fetchedAt: Date.now(), data });
+    return data;
+  } catch (_) {
+    return fallback;
+  }
+}
+
 /**
  * Obtiene el saldo libre de un activo especifico (ej. USDT, BTC).
  * @param {string} asset
@@ -531,6 +572,7 @@ module.exports = {
   getOrderBookSnapshot,
   getTickerPrice,
   getAccountBalances,
+  getTradeFee,
   getFreeBalance,
   getOpenOrders,
   placeLimitOrder,
