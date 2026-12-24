@@ -2053,7 +2053,46 @@
     badge.className = `badge ${st.totpEnabled ? 'badge-green' : 'badge-warn'}`;
     $('sec-2fa-off-area').classList.toggle('hidden', st.totpEnabled);
     $('sec-2fa-on-area').classList.toggle('hidden', !st.totpEnabled);
+
+    try {
+      const lim = await api('/api/settings/limits');
+      if ($('lim-max-order')) $('lim-max-order').value = lim.maxOrderUsdt;
+      if ($('lim-max-daily')) $('lim-max-daily').value = lim.maxDailyUsdt;
+      if ($('lim-max-open')) $('lim-max-open').value = lim.maxOpenPositions;
+      if ($('lim-used-badge')) {
+        $('lim-used-badge').textContent = `Usado hoy: $${Number(lim.dailyUsedUsdt || 0).toFixed(2)}`;
+      }
+    } catch (_) {}
   }
+
+  $('sec-limits-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = $('btn-save-limits');
+    if (btn) btn.disabled = true;
+    try {
+      const payload = {
+        maxOrderUsdt: Number($('lim-max-order').value),
+        maxDailyUsdt: Number($('lim-max-daily').value),
+        maxOpenPositions: Math.floor(Number($('lim-max-open').value)),
+      };
+      const res = await api('/api/settings/limits', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setSecFeedback(
+        `Límites guardados: orden $${res.maxOrderUsdt} · diario $${res.maxDailyUsdt} · máx. ${res.maxOpenPositions} pos.`,
+        'ok'
+      );
+      if ($('lim-used-badge')) {
+        $('lim-used-badge').textContent = `Usado hoy: $${Number(res.dailyUsedUsdt || 0).toFixed(2)}`;
+      }
+      await refreshAll();
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
   $('btn-security')?.addEventListener('click', async () => {
     $('security-modal').classList.remove('hidden');

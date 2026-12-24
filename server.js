@@ -28,6 +28,21 @@ const UserDataStream = require('./src/stream');
 
 auth.validateStartupConfig();
 
+// Cargar overrides persistentes de limites operativos desde SQLite (sobreviven reinicios sin tocar config.env)
+try {
+  const savedLimits = db.getState('risk_limits', null);
+  if (savedLimits && typeof savedLimits === 'object') {
+    const mo = Number(savedLimits.maxOrderUsdt);
+    const md = Number(savedLimits.maxDailyUsdt);
+    const mp = Math.floor(Number(savedLimits.maxOpenPositions));
+    if (Number.isFinite(mo) && mo >= 6) config.maxOrderUsdt = mo;
+    if (Number.isFinite(md) && md >= 6 && md >= config.maxOrderUsdt) config.maxDailyUsdt = md;
+    if (Number.isFinite(mp) && mp >= 1 && mp <= 10) config.maxOpenPositions = mp;
+  }
+} catch (_) {
+  // usar valores de config.env
+}
+
 const HOST = config.host;
 const PORT = config.port;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -1009,6 +1024,58 @@ const server = http.createServer(async (req, res) => {
       });
       broadcastEvent('log', { level: 'ok', message: `Orden ${orderId} (${symbol}) cancelada.` });
       return sendJson(res, 200, canceled);
+    }
+
+    // --- Límites operativos y diarios (persistidos en SQLite sin tocar config.env) ---
+    if (req.method === 'GET' && pathname === '/api/settings/limits') {
+      return sendJson(res, 200, {
+        maxOrderUsdt: config.maxOrderUsdt,
+        maxDailyUsdt: config.maxDailyUsdt,
+        maxOpenPositions: config.maxOpenPositions,
+        dailyUsedUsdt: logger.getDailyExecutedUsdt(),
+      });
+    }
+
+    if ((req.method === 'PUT' || req.method === 'POST') && pathname === '/api/settings/limits') {
+      const body = await readJsonBody(req);
+      const maxOrderUsdt = Number(body.maxOrderUsdt);
+      const maxDailyUsdt = Number(body.maxDailyUsdt);
+      const maxOpenPositions = Math.floor(Number(body.maxOpenPositions));
+
+      if (!Number.isFinite(maxOrderUsdt) || maxOrderUsdt < 6 || maxOrderUsdt > 10000) {
+        return sendJson(res, 400, { error: 'Tope por orden debe estar entre 6 y 10,000 USDT.' });
+      }
+      if (!Number.isFinite(maxDailyUsdt) || maxDailyUsdt < 6 || maxDailyUsdt > 50000) {
+        return sendJson(res, 400, { error: 'Tope diario debe estar entre 6 y 50,000 USDT.' });
+      }
+      if (maxDailyUsdt < maxOrderUsdt) {
+        return sendJson(res, 400, { error: 'El tope diario debe ser mayor o igual al tope por orden.' });
+      }
+      if (!Number.isFinite(maxOpenPositions) || maxOpenPositions < 1 || maxOpenPositions > 10) {
+        return sendJson(res, 400, { error: 'Máximo de posiciones abiertas debe estar entre 1 y 10.' });
+      }
+
+      config.maxOrderUsdt = Number(maxOrderUsdt.toFixed(2));
+      config.maxDailyUsdt = Number(maxDailyUsdt.toFixed(2));
+      config.maxOpenPositions = maxOpenPositions;
+
+      db.setState('risk_limits', {
+        maxOrderUsdt: config.maxOrderUsdt,
+        maxDailyUsdt: config.maxDailyUsdt,
+        maxOpenPositions: config.maxOpenPositions,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const msg = `Límites actualizados: orden=$${config.maxOrderUsdt}, diario=$${config.maxDailyUsdt}, posiciones=${config.maxOpenPositions}.`;
+      logger.info(msg);
+      broadcastEvent('log', { level: 'ok', message: msg });
+      return sendJson(res, 200, {
+        ok: true,
+        maxOrderUsdt: config.maxOrderUsdt,
+        maxDailyUsdt: config.maxDailyUsdt,
+        maxOpenPositions: config.maxOpenPositions,
+        dailyUsedUsdt: logger.getDailyExecutedUsdt(),
+      });
     }
 
     // --- Seguridad: Estado, 2FA con QR local y cambio de contraseña ---

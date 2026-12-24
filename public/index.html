@@ -88,7 +88,7 @@
           <span id="badge-keys" class="badge badge-neutral" data-tip="Indica si config.env tiene las claves API de Binance.">CLAVES</span>
           <span id="badge-tg" class="badge badge-neutral" data-tip="Alertas por Telegram cuando ocurre una ejecución o error.">TG: OFF</span>
         </div>
-        <button id="btn-security" class="side-ctrl hidden" type="button" data-tip="Configura 2FA con código QR y cambia tu contraseña.">Seguridad (2FA / Clave)</button>
+        <button id="btn-security" class="side-ctrl hidden" type="button" data-tip="Ajusta límites diarios, 2FA con código QR y contraseña.">Config. / Seguridad</button>
         <button id="btn-logout" class="side-ctrl side-ctrl-danger hidden" type="button" data-tip="Cierra tu sesión actual de forma segura.">Cerrar sesión</button>
         <button id="btn-collapse" class="side-collapse-btn" type="button" title="Contraer / expandir menú">⇄ Contraer menú</button>
       </div>
@@ -704,8 +704,34 @@
   <div id="security-modal" class="modal-backdrop hidden">
     <div class="modal" style="border-top-color: #101828; max-width: 490px; max-height: 92vh; overflow-y: auto;">
       <div class="panel-header" style="margin-bottom: 10px;">
-        <h3 style="margin: 0;">Seguridad de la cuenta</h3>
+        <h3 style="margin: 0;">Configuración y Seguridad</h3>
         <button id="sec-close" class="btn btn-outline btn-sm" type="button">Cerrar</button>
+      </div>
+      <div class="sec-section">
+        <div class="sec-row">
+          <div>
+            <strong>Límites operativos y diarios</strong>
+            <p class="subtitle">Se guardan al instante en SQLite (no modifican claves ni config.env).</p>
+          </div>
+          <span id="lim-used-badge" class="badge badge-neutral mono">Usado hoy: —</span>
+        </div>
+        <form id="sec-limits-form" class="form" style="margin-top: 8px;">
+          <div class="field-row">
+            <div class="field">
+              <label for="lim-max-order">Tope por orden (USDT)</label>
+              <input id="lim-max-order" type="number" step="1" min="6" max="10000" required />
+            </div>
+            <div class="field">
+              <label for="lim-max-daily">Tope diario UTC (USDT)</label>
+              <input id="lim-max-daily" type="number" step="1" min="6" max="50000" required />
+            </div>
+            <div class="field">
+              <label for="lim-max-open">Máx. posiciones</label>
+              <input id="lim-max-open" type="number" step="1" min="1" max="10" required />
+            </div>
+          </div>
+          <button id="btn-save-limits" type="submit" class="btn btn-primary btn-sm">Guardar límites</button>
+        </form>
       </div>
       <div class="sec-section">
         <div class="sec-row">
