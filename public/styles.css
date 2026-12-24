@@ -382,7 +382,12 @@ body {
 
 .kpi-card:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(16, 24, 40, 0.08);
+  box-shadow: 0 6px 18px rgba(16, 24, 40, 0.09);
+  z-index: 40;
+}
+
+.kpi-card:focus-within {
+  z-index: 40;
 }
 
 .kpi-safe { border-top-color: var(--c-safe); }
@@ -2182,6 +2187,9 @@ body[data-density="compact"] td {
 
 /* Fix definitivo: tooltips en la barra superior siempre abren HACIA ABAJO */
 .topbar-min [data-tip]::after,
+.kpi-grid [data-tip]::after,
+.kpi-card[data-tip]::after,
+.pnl-strip [data-tip]::after,
 [data-tip].tip-bottom::after {
   bottom: auto !important;
   top: calc(100% + 9px) !important;
@@ -2193,18 +2201,68 @@ body[data-density="compact"] td {
 
 .topbar-min [data-tip]:hover::after,
 .topbar-min [data-tip]:focus-visible::after,
+.kpi-grid [data-tip]:hover::after,
+.kpi-grid [data-tip]:focus-visible::after,
+.kpi-card[data-tip]:hover::after,
+.kpi-card[data-tip]:focus-visible::after,
+.pnl-strip [data-tip]:hover::after,
+.pnl-strip [data-tip]:focus-visible::after,
 [data-tip].tip-bottom:hover::after,
 [data-tip].tip-bottom:focus-visible::after {
   transform: translateX(-50%) translateY(0) !important;
 }
 
 .topbar-min [data-tip]::before,
+.kpi-grid [data-tip]::before,
+.kpi-card[data-tip]::before,
+.pnl-strip [data-tip]::before,
 [data-tip].tip-bottom::before {
   bottom: auto !important;
   top: calc(100% + 3px) !important;
   border-top-color: transparent !important;
   border-bottom-color: #101828 !important;
   z-index: 251;
+}
+
+/* Evitar recorte lateral en la primera y última tarjeta KPI */
+.kpi-grid > .kpi-card:first-child[data-tip]::after {
+  left: 0 !important;
+  right: auto !important;
+  transform: translateY(-4px) !important;
+}
+.kpi-grid > .kpi-card:first-child[data-tip]:hover::after,
+.kpi-grid > .kpi-card:first-child[data-tip]:focus-visible::after {
+  transform: translateY(0) !important;
+}
+.kpi-grid > .kpi-card:first-child[data-tip]::before {
+  left: 22px !important;
+  transform: none !important;
+}
+
+.kpi-grid > .kpi-card:last-child[data-tip]::after {
+  left: auto !important;
+  right: 0 !important;
+  transform: translateY(-4px) !important;
+}
+.kpi-grid > .kpi-card:last-child[data-tip]:hover::after,
+.kpi-grid > .kpi-card:last-child[data-tip]:focus-visible::after {
+  transform: translateY(0) !important;
+}
+.kpi-grid > .kpi-card:last-child[data-tip]::before {
+  left: auto !important;
+  right: 22px !important;
+  transform: none !important;
+}
+
+/* Garantizar que el panel de KPIs no quede debajo de nada al mostrar tooltip */
+.kpi-grid {
+  position: relative;
+  z-index: 20;
+}
+
+.pnl-strip {
+  position: relative;
+  z-index: 15;
 }
 
 /* Alinear a la derecha los tooltips del extremo derecho del topbar */
@@ -2783,4 +2841,113 @@ body {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 10px;
+}
+
+/* Quick-chips para etiquetas de entrada */
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chip-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.chip-btn:hover {
+  background: rgba(250, 204, 21, 0.22);
+  border-color: var(--duck);
+  color: #0d0d0d;
+  transform: translateY(-1px);
+}
+
+.chip-btn:active {
+  transform: translateY(0);
+}
+
+/* Pulido visual en cabecera y desplegables de Contexto */
+.ctx-head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ctx-title {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.traffic-light {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.ctx-breakdown {
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ctx-breakdown:hover {
+  border-color: #cbd5e1;
+}
+
+.ctx-breakdown[open] {
+  border-color: var(--duck);
+  background: #fffdf5;
+}
+
+.ctx-breakdown > summary {
+  padding: 2px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+}
+
+.ctx-breakdown > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ctx-breakdown > summary::after {
+  content: "+";
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--muted);
+  margin-left: 8px;
+  transition: transform 0.15s ease;
+}
+
+.ctx-breakdown[open] > summary::after {
+  content: "−";
+  color: #0d0d0d;
+}
+
+.ctx-metrics .ctx-cell {
+  transition: border-color 0.15s ease, transform 0.12s ease;
+  cursor: help;
+}
+
+.ctx-metrics .ctx-cell:hover {
+  border-color: var(--duck);
+  transform: translateY(-1px);
+}
+
+/* Pulido en hover de filas de tabla y acordeón */
+tbody tr {
+  transition: background 0.12s ease;
+}
+
+@media (max-width: 760px) {
+  .kpi-grid > .kpi-card:first-child[data-tip]::after,
+  .kpi-grid > .kpi-card:last-child[data-tip]::after {
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) translateY(0) !important;
+  }
 }
