@@ -1,14 +1,42 @@
 (() => {
+  const CHART_STATE_KEY = 'binance_bot_chart_state_v1';
+
+  function loadChartState() {
+    try {
+      const raw = localStorage.getItem(CHART_STATE_KEY);
+      if (!raw) return {};
+      return JSON.parse(raw) || {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveChartState() {
+    try {
+      const payload = {
+        symbol: state.chartSymbol,
+        interval: state.chartInterval,
+        lastPreview: state.lastPreview,
+        visibleRange: state.tvChart ? state.tvChart.timeScale().getVisibleRange() : null,
+      };
+      localStorage.setItem(CHART_STATE_KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  const savedChart = loadChartState();
+
   const state = {
     status: null,
     balances: [],
     openOrders: [],
     bitacora: [],
-    lastPreview: null,
+    lastPreview: savedChart.lastPreview || null,
     pendingPayload: null,
     // Grafico TradingView Lightweight Charts + WebSocket LIVE
-    chartSymbol: 'BTCUSDT',
-    chartInterval: '15m',
+    chartSymbol: savedChart.symbol || 'BTCUSDT',
+    chartInterval: savedChart.interval || '15m',
+    savedVisibleRange: savedChart.visibleRange || null,
+    hasRestoredRange: false,
     firstOpenPrice: null,
     tvChart: null,
     candleSeries: null,
@@ -21,6 +49,7 @@
     trackerTimer: null,
     readOnly: false,
     soundEnabled: false,
+    lastChartPrice: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -33,11 +62,35 @@
       .replace(/"/g, '&quot;');
   }
 
+  function showToast(message, type = 'ok') {
+    const container = $('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateX(14px)';
+      toast.style.transition = 'opacity 0.2s ease, transform 0.2s ease';
+      setTimeout(() => toast.remove(), 220);
+    }, 4000);
+  }
+
+  function flashElement(el, newVal, prevVal) {
+    if (!el || !Number.isFinite(newVal) || !Number.isFinite(prevVal) || newVal === prevVal) return;
+    const cls = newVal > prevVal ? 'flash-up' : 'flash-down';
+    el.classList.remove('flash-up', 'flash-down');
+    void el.offsetWidth; // trigger reflow to restart animation
+    el.classList.add(cls);
+  }
+
   function showFeedback(message, type = 'ok') {
     const box = $('feedback-box');
     box.className = `alert alert-${type}`;
     box.textContent = message;
     box.classList.remove('hidden');
+    showToast(message, type);
   }
 
   function hideFeedback() {
@@ -79,6 +132,10 @@
       },
       ...options,
     });
+    if (res.status === 401 && path !== '/api/login') {
+      window.location.href = '/login.html';
+      throw new Error('Sesión expirada. Redirigiendo al inicio de sesión...');
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || `Error HTTP ${res.status}`);
@@ -133,6 +190,16 @@
     $('kpi-daily').textContent = s.summary ? `$${Number(s.summary.dailyUsedUsdt || 0).toFixed(2)}` : '$0.00';
     $('kpi-daily-hint').textContent = `de $${s.maxDailyUsdt} USDT (${s.dryRun ? 'excl. simulaciones' : 'compras reales'})`;
     $('kpi-logfile').textContent = s.logFile || 'bitacora.csv';
+
+    const cfgStrip = $('cfg-strip');
+    if (cfgStrip) {
+      cfgStrip.textContent =
+        `MAX_ORDER_USDT=$${s.maxOrderUsdt} · MAX_DAILY_USDT=$${s.maxDailyUsdt} · ` +
+        `FEE=${s.estimatedFeePct}%/lado · OCO_RETRIES=${s.ocoMaxRetries} · TIMEOUT=${s.orderFillTimeoutSec}s`;
+    }
+
+    const logoutBtn = $('btn-logout');
+    if (logoutBtn) logoutBtn.classList.toggle('hidden', !s.authEnabled);
   }
 
   function renderBalances() {
@@ -199,12 +266,27 @@
     const tbody = $('tbody-bitacora');
     $('kpi-logs').textContent = String(state.bitacora.length);
 
-    if (state.bitacora.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="9" class="empty">Sin registros en bitácora</td></tr>';
+    if (state.status && state.status.summary && $('bt-summary-pills')) {
+      const sm = state.status.summary;
+      $('bt-summary-pills').textContent =
+        `Sim: ${sm.simulaciones} · Compras: ${sm.comprasReales} · OCO: ${sm.ventasOco} · Err: ${sm.errores}`;
+    }
+
+    const pairFilter = ($('filter-bt-pair')?.value || '').trim().toUpperCase();
+    const statusFilter = ($('filter-bt-status')?.value || '').trim().toUpperCase();
+
+    const filtered = state.bitacora.filter((r) => {
+      if (pairFilter && !String(r.par || '').toUpperCase().includes(pairFilter)) return false;
+      if (statusFilter && String(r.estado || '').toUpperCase() !== statusFilter) return false;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" class="empty">Sin registros que coincidan con el filtro</td></tr>';
       return;
     }
 
-    tbody.innerHTML = state.bitacora
+    tbody.innerHTML = filtered
       .map((r) => {
         const shortDate = r.fecha ? r.fecha.replace('T', ' ').slice(0, 19) : '';
         return `
@@ -233,7 +315,17 @@
     $('pv-filters').textContent = `${pv.stepSize} / $${pv.minAllowedUsdt}`;
     $('pv-be').textContent = `${pv.breakEvenPrice} (~$${pv.estimatedFeesUsdt} fee)`;
     $('pv-tp').textContent = `${pv.tpPrice} (+${pv.estimatedPnlTp} USDT neto)`;
-    $('pv-sl').textContent = `${pv.slStopPrice} / ${pv.slLimitPrice} (${pv.estimatedPnlSl} USDT neto)`;
+    $('pv-sl').textContent = `${pv.slStopPrice} / ${pv.slLimitPrice} (${pv.estimatedPnlSl} USDT)`;
+    const rrEl = $('pv-rr');
+    if (rrEl) {
+      if (pv.riskReward !== null && pv.riskReward !== undefined) {
+        rrEl.textContent = `1 : ${pv.riskReward}`;
+        rrEl.className = `mono ${pv.riskReward >= 1.5 ? 'text-green' : pv.riskReward >= 1 ? 'text-amber' : 'text-red'}`;
+      } else {
+        rrEl.textContent = '—';
+        rrEl.className = 'mono';
+      }
+    }
 
     const warnBox = $('preview-warnings');
     if (pv.warnings && pv.warnings.length > 0) {
@@ -245,8 +337,11 @@
 
     if (pv.symbol !== state.chartSymbol) {
       state.chartSymbol = pv.symbol;
+      state.savedVisibleRange = null;
+      saveChartState();
       loadCandles();
     } else {
+      saveChartState();
       drawChart();
     }
   }
@@ -342,21 +437,40 @@
 
         // Posicion abierta (con OCO o SELL abierto)
         const isWin = it.stateLabel === 'EN_GANANCIA';
+        const isCovering = it.stateLabel === 'CUBRIENDO_COMISION';
         const isLoss = it.stateLabel === 'EN_PERDIDA';
-        const cardCls = !it.hasOco ? 'tr-warn' : isWin ? 'tr-win' : isLoss ? 'tr-loss' : '';
-        const pillCls = !it.hasOco ? 'st-warn' : isWin ? 'st-ok' : isLoss ? 'st-err' : 'st-info';
-        const pillText = !it.hasOco ? 'SIN OCO' : isWin ? 'EN GANANCIA' : isLoss ? 'EN PÉRDIDA' : 'PROTEGIDA';
+        const cardCls = !it.hasOco || isCovering ? 'tr-warn' : isWin ? 'tr-win' : isLoss ? 'tr-loss' : '';
+        const pillCls = !it.hasOco || isCovering ? 'st-warn' : isWin ? 'st-ok' : isLoss ? 'st-err' : 'st-info';
+        const pillText = !it.hasOco
+          ? 'SIN OCO'
+          : isWin
+            ? 'EN GANANCIA'
+            : isCovering
+              ? 'CUBRIENDO COMISIÓN'
+              : isLoss
+                ? 'EN PÉRDIDA'
+                : 'PROTEGIDA';
 
         const pctStr =
           it.diffPct !== null && Number.isFinite(it.diffPct)
             ? `${it.diffPct >= 0 ? '+' : ''}${it.diffPct.toFixed(2)}%`
             : '—';
-        const pctCls = isWin ? 'text-green' : isLoss ? 'text-red' : 'text-blue';
+        const pctCls = isWin ? 'text-green' : isCovering ? 'text-amber' : isLoss ? 'text-red' : 'text-blue';
 
         const pnlNetStr =
           it.unrealizedPnlNet !== null && Number.isFinite(it.unrealizedPnlNet)
             ? `${it.unrealizedPnlNet >= 0 ? '+' : ''}${it.unrealizedPnlNet.toFixed(4)} USDT`
             : '—';
+
+        const feePctVal = Number(it.feePct ?? (state.status ? state.status.estimatedFeePct : 0.1));
+        const feeBreakdownHtml =
+          it.unrealizedPnlGross !== null && it.estimatedFeesUsdt !== null
+            ? `<div class="muted mono" style="font-size:10.5px;">
+                 Bruto: <b class="${it.unrealizedPnlGross >= 0 ? 'text-green' : 'text-red'}">${it.unrealizedPnlGross >= 0 ? '+' : ''}${it.unrealizedPnlGross.toFixed(4)}</b>
+                 · Fee Binance (${feePctVal}%×2): <b class="text-amber">-${it.estimatedFeesUsdt.toFixed(4)}</b>
+                 ${isCovering && it.distanceToBePct > 0 ? `· Falta <b class="text-amber">+${it.distanceToBePct.toFixed(2)}%</b> a BE` : ''}
+               </div>`
+            : '';
 
         const barHtml =
           it.progressPct !== null && it.tpPrice && it.slStopPrice
@@ -379,6 +493,12 @@
               </div>`
             : '';
 
+        const canMoveBe =
+          it.hasOco &&
+          it.breakEvenPrice &&
+          it.currentPrice > it.breakEvenPrice &&
+          (!it.slStopPrice || it.slStopPrice < it.breakEvenPrice * 0.999);
+
         const baseAsset = it.symbol.replace(/USDT$/, '');
         return `
           <article class="tr-card ${cardCls}">
@@ -396,21 +516,23 @@
                 <span>Entrada (${escapeHtml(it.entrySource)})</span>
                 <b class="mono text-blue">${formatPrice(it.entryPrice)}</b>
               </div>
-              <div class="tr-metric" data-tip="Último precio de mercado en Binance.">
+              <div class="tr-metric" data-tip="Último precio de mercado en tiempo real.">
                 <span>Precio actual</span>
                 <b class="mono">${formatPrice(it.currentPrice)}</b>
               </div>
-              <div class="tr-metric" data-tip="Ganancia o pérdida neta no realizada (descontando comisiones estimadas de entrada y salida).">
+              <div class="tr-metric" data-tip="Ganancia o pérdida neta no realizada (descontando comisiones de entrada y salida en Binance).">
                 <span>PnL neto est.</span>
                 <b class="mono ${pctCls}">${pnlNetStr}</b>
               </div>
             </div>
 
+            ${feeBreakdownHtml}
             ${barHtml}
 
             <div class="tr-foot">
               <span class="mono">Cant: <b>${escapeHtml(it.quantity)}</b> ${escapeHtml(baseAsset)}</span>
               <div class="row-actions">
+                ${canMoveBe ? `<button class="btn btn-safe-outline btn-sm btn-move-be" ${disabledAttr} data-idx="${idx}" type="button" data-tip="Cancela la OCO actual y coloca una nueva subiendo el Stop Loss al Break-even (${formatPrice(it.breakEvenPrice)}) para asegurar la operación sin pérdida.">SL a BE</button>` : ''}
                 <button class="btn btn-outline btn-sm btn-tr-chart" data-idx="${idx}" type="button" data-tip="Ver ${escapeHtml(it.symbol)} en el gráfico con su entrada, BE, TP y SL reales.">Ver gráfico</button>
                 <button class="btn btn-danger-outline btn-sm btn-emg-sell" ${disabledAttr} data-asset="${escapeHtml(baseAsset)}" data-free="${escapeHtml(it.quantity)}" type="button" data-tip="Cancela la OCO de ${escapeHtml(it.symbol)} y vende a mercado.">Vender Emerg.</button>
               </div>
@@ -428,6 +550,52 @@
       renderTracker();
     } catch (err) {
       $('tracker-updated').textContent = `Error: ${err.message}`;
+    }
+  }
+
+  function updateTrackerLivePrice(symbol, livePrice) {
+    if (!Number.isFinite(livePrice) || livePrice <= 0 || !state.trackerItems.length) return;
+    let changed = false;
+
+    for (const it of state.trackerItems) {
+      if (it.symbol !== symbol) continue;
+      changed = true;
+      it.currentPrice = livePrice;
+
+      if (it.kind === 'PENDING_BUY') {
+        if (it.entryPrice > 0) {
+          it.diffPct = ((it.entryPrice - livePrice) / livePrice) * 100;
+        }
+        continue;
+      }
+
+      const feePct = Number(it.feePct ?? (state.status ? state.status.estimatedFeePct : 0.1));
+      const feeRate = feePct / 100;
+      if (it.entryPrice && it.entryPrice > 0) {
+        it.breakEvenPrice = it.entryPrice * ((1 + feeRate) / Math.max(0.0001, 1 - feeRate));
+        it.diffPct = ((livePrice - it.entryPrice) / it.entryPrice) * 100;
+        it.unrealizedPnlGross = (livePrice - it.entryPrice) * it.quantity;
+        it.estimatedFeesUsdt = (it.entryPrice + livePrice) * it.quantity * feeRate;
+        it.unrealizedPnlNet = it.unrealizedPnlGross - it.estimatedFeesUsdt;
+        it.distanceToBePct = ((it.breakEvenPrice - livePrice) / livePrice) * 100;
+        if (it.unrealizedPnlNet >= 0) it.stateLabel = 'EN_GANANCIA';
+        else if (livePrice > it.entryPrice) it.stateLabel = 'CUBRIENDO_COMISION';
+        else it.stateLabel = 'EN_PERDIDA';
+      }
+
+      if (it.tpPrice) it.distanceToTpPct = ((it.tpPrice - livePrice) / livePrice) * 100;
+      if (it.slStopPrice) it.distanceToSlPct = ((livePrice - it.slStopPrice) / livePrice) * 100;
+      if (it.tpPrice && it.slStopPrice && it.tpPrice > it.slStopPrice) {
+        const span = it.tpPrice - it.slStopPrice;
+        it.progressPct = Math.max(0, Math.min(100, ((livePrice - it.slStopPrice) / span) * 100));
+        if (it.entryPrice) it.entryMarkerPct = Math.max(0, Math.min(100, ((it.entryPrice - it.slStopPrice) / span) * 100));
+        if (it.breakEvenPrice) it.beMarkerPct = Math.max(0, Math.min(100, ((it.breakEvenPrice - it.slStopPrice) / span) * 100));
+      }
+    }
+
+    if (changed) {
+      $('tracker-updated').textContent = `LIVE ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
+      renderTracker();
     }
   }
 
@@ -466,37 +634,37 @@
     const LWC = window.LightweightCharts;
     const chart = LWC.createChart(container, {
       layout: {
-        background: { type: LWC.ColorType.Solid, color: '#0d0f13' },
-        textColor: '#8a919e',
+        background: { type: LWC.ColorType.Solid, color: '#ffffff' },
+        textColor: '#475467',
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: 'rgba(36, 41, 51, 0.55)' },
-        horzLines: { color: 'rgba(36, 41, 51, 0.55)' },
+        vertLines: { color: '#f2f4f7' },
+        horzLines: { color: '#eaecf0' },
       },
       crosshair: {
         mode: LWC.CrosshairMode.Normal,
-        vertLine: { color: 'rgba(138, 145, 158, 0.45)', labelBackgroundColor: '#1e222a' },
-        horzLine: { color: 'rgba(138, 145, 158, 0.45)', labelBackgroundColor: '#1e222a' },
+        vertLine: { color: '#98a2b3', labelBackgroundColor: '#101828' },
+        horzLine: { color: '#98a2b3', labelBackgroundColor: '#101828' },
       },
       rightPriceScale: {
-        borderColor: '#242933',
+        borderColor: '#e4e7ec',
         scaleMargins: { top: 0.1, bottom: 0.24 },
       },
       timeScale: {
-        borderColor: '#242933',
+        borderColor: '#e4e7ec',
         timeVisible: true,
         secondsVisible: false,
       },
     });
 
     const candleSeries = chart.addSeries(LWC.CandlestickSeries, {
-      upColor: '#18a572',
-      downColor: '#d94c5b',
-      borderUpColor: '#18a572',
-      borderDownColor: '#d94c5b',
-      wickUpColor: '#18a572',
-      wickDownColor: '#d94c5b',
+      upColor: '#059669',
+      downColor: '#dc2626',
+      borderUpColor: '#059669',
+      borderDownColor: '#dc2626',
+      wickUpColor: '#059669',
+      wickDownColor: '#dc2626',
     });
 
     const volumeSeries = chart.addSeries(LWC.HistogramSeries, {
@@ -527,6 +695,11 @@
       ohlcTip.classList.remove('hidden');
     });
 
+    // Guardar zoom/desplazamiento al interactuar
+    chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+      saveChartState();
+    });
+
     // Resize automatico responsivo
     const ro = new ResizeObserver(() => {
       const w = container.clientWidth;
@@ -542,7 +715,10 @@
 
   function updateHeaderPrice(lastClose) {
     if (!Number.isFinite(lastClose)) return;
-    $('chart-last-price').textContent = formatPrice(lastClose);
+    const priceEl = $('chart-last-price');
+    flashElement(priceEl, lastClose, state.lastChartPrice);
+    state.lastChartPrice = lastClose;
+    priceEl.textContent = formatPrice(lastClose);
     if (state.firstOpenPrice && state.firstOpenPrice > 0) {
       const pct = ((lastClose - state.firstOpenPrice) / state.firstOpenPrice) * 100;
       const ch = $('chart-change');
@@ -565,11 +741,11 @@
     if (!pv || pv.symbol !== state.chartSymbol) return;
 
     const defs = [
-      { price: Number(pv.tpPrice), title: 'TP', color: '#18a572', style: LWC.LineStyle.Solid },
-      { price: Number(pv.breakEvenPrice), title: 'BE', color: '#a8b0be', style: LWC.LineStyle.Dashed },
-      { price: Number(pv.buyPrice), title: 'BUY', color: '#4b8fd8', style: LWC.LineStyle.Dashed },
-      { price: Number(pv.slStopPrice), title: 'SL', color: '#d94c5b', style: LWC.LineStyle.Solid },
-      { price: Number(pv.slLimitPrice), title: 'SL LIM', color: '#e5737f', style: LWC.LineStyle.Dotted },
+      { price: Number(pv.tpPrice), title: 'TP', color: '#059669', style: LWC.LineStyle.Solid },
+      { price: Number(pv.breakEvenPrice), title: 'BE', color: '#475467', style: LWC.LineStyle.Dashed },
+      { price: Number(pv.buyPrice), title: 'BUY', color: '#2563eb', style: LWC.LineStyle.Dashed },
+      { price: Number(pv.slStopPrice), title: 'SL', color: '#dc2626', style: LWC.LineStyle.Solid },
+      { price: Number(pv.slLimitPrice), title: 'SL LIM', color: '#ef4444', style: LWC.LineStyle.Dotted },
     ];
 
     for (const d of defs) {
@@ -631,9 +807,10 @@
         state.volumeSeries.update({
           time: timeSec,
           value: vol,
-          color: close >= open ? 'rgba(16, 185, 129, 0.32)' : 'rgba(244, 63, 94, 0.32)',
+          color: close >= open ? 'rgba(5, 150, 105, 0.28)' : 'rgba(220, 38, 38, 0.24)',
         });
         updateHeaderPrice(close);
+        updateTrackerLivePrice(state.chartSymbol, close);
       } catch (_) {}
     };
 
@@ -651,15 +828,16 @@
     };
   }
 
-  async function loadCandles() {
+  async function loadCandles(options = {}) {
     initTvChart();
     const symbol = $('input-symbol').value.trim().toUpperCase() || state.chartSymbol || 'BTCUSDT';
     state.chartSymbol = symbol;
     $('chart-symbol').textContent = symbol;
+    saveChartState();
 
     try {
       const data = await api(
-        `/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(state.chartInterval)}&limit=180`
+        `/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(state.chartInterval)}&limit=300`
       );
       const raw = data.candles || [];
       if (state.candleSeries && state.volumeSeries && raw.length > 0) {
@@ -673,7 +851,7 @@
         const volumes = raw.map((c) => ({
           time: Math.floor(c.openTime / 1000),
           value: c.volume,
-          color: c.close >= c.open ? 'rgba(16, 185, 129, 0.32)' : 'rgba(244, 63, 94, 0.32)',
+          color: c.close >= c.open ? 'rgba(5, 150, 105, 0.28)' : 'rgba(220, 38, 38, 0.24)',
         }));
 
         state.candleSeries.setData(candles);
@@ -681,9 +859,23 @@
         state.firstOpenPrice = candles[0].open;
         updateHeaderPrice(candles[candles.length - 1].close);
         drawChart();
-        state.tvChart.timeScale().fitContent();
+
+        if (!options.keepRange) {
+          if (!state.hasRestoredRange && state.savedVisibleRange && state.savedVisibleRange.from && state.savedVisibleRange.to) {
+            try {
+              state.tvChart.timeScale().setVisibleRange(state.savedVisibleRange);
+            } catch (_) {
+              state.tvChart.timeScale().fitContent();
+            }
+            state.hasRestoredRange = true;
+          } else {
+            state.tvChart.timeScale().fitContent();
+          }
+        }
       }
-      connectKlineWs();
+      if (!options.skipWs) {
+        connectKlineWs();
+      }
     } catch (err) {
       setLiveBadge('warn', 'ERROR');
       appendFeed('error', `Error cargando velas de ${symbol}: ${err.message}`);
@@ -942,7 +1134,15 @@
   });
 
   $('filter-asset').addEventListener('input', renderBalances);
+  $('filter-bt-pair')?.addEventListener('input', renderBitacora);
+  $('filter-bt-status')?.addEventListener('change', renderBitacora);
   $('btn-refresh').addEventListener('click', refreshAll);
+  $('btn-logout')?.addEventListener('click', async () => {
+    try {
+      await api('/api/logout', { method: 'POST', body: JSON.stringify({}) });
+    } catch (_) {}
+    window.location.href = '/login.html';
+  });
   $('btn-preview').addEventListener('click', handlePreview);
 
   $('btn-kill').addEventListener('click', async () => {
@@ -958,6 +1158,31 @@
 
   $('tbody-balances').addEventListener('click', async (ev) => {
     const ocoBtn = ev.target.closest('.btn-protect-oco');
+    const beBtn = ev.target.closest('.btn-move-be');
+    if (beBtn) {
+      const it = state.trackerItems[Number(beBtn.dataset.idx)];
+      if (!it) return;
+      if (!confirm(`¿Mover el Stop Loss de ${it.symbol} al Break-even (${formatPrice(it.breakEvenPrice)}) manteniendo TP en ${formatPrice(it.tpPrice)}?`)) return;
+      beBtn.disabled = true;
+      try {
+        const res = await api('/api/move-sl-be', {
+          method: 'POST',
+          body: JSON.stringify({
+            symbol: it.symbol,
+            tpPrice: it.tpPrice,
+            quantity: it.quantity,
+            breakEvenPrice: it.breakEvenPrice,
+          }),
+        });
+        showFeedback(`SL movido a Break-even en ${it.symbol} (OCO #${res.ocoOrderListId})`, 'ok');
+        await refreshAll();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+        beBtn.disabled = false;
+      }
+      return;
+    }
+
     const sellBtn = ev.target.closest('.btn-emg-sell');
 
     if (ocoBtn) {
@@ -1115,6 +1340,31 @@
       return;
     }
 
+    const beBtn = ev.target.closest('.btn-move-be');
+    if (beBtn) {
+      const it = state.trackerItems[Number(beBtn.dataset.idx)];
+      if (!it) return;
+      if (!confirm(`¿Mover el Stop Loss de ${it.symbol} al Break-even (${formatPrice(it.breakEvenPrice)}) manteniendo TP en ${formatPrice(it.tpPrice)}?`)) return;
+      beBtn.disabled = true;
+      try {
+        const res = await api('/api/move-sl-be', {
+          method: 'POST',
+          body: JSON.stringify({
+            symbol: it.symbol,
+            tpPrice: it.tpPrice,
+            quantity: it.quantity,
+            breakEvenPrice: it.breakEvenPrice,
+          }),
+        });
+        showFeedback(`SL movido a Break-even en ${it.symbol} (OCO #${res.ocoOrderListId})`, 'ok');
+        await refreshAll();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+        beBtn.disabled = false;
+      }
+      return;
+    }
+
     const sellBtn = ev.target.closest('.btn-emg-sell');
     if (sellBtn) {
       const asset = sellBtn.dataset.asset;
@@ -1134,6 +1384,23 @@
         sellBtn.disabled = false;
       }
     }
+  });
+
+  // Re-sincronizar velas faltantes al volver a la pestana (sin huecos)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      loadCandles({ keepRange: true });
+      refreshTracker();
+    }
+  });
+
+  // Restaurar par y temporalidad guardados en localStorage
+  if (state.chartSymbol) {
+    $('input-symbol').value = state.chartSymbol;
+    $('chart-symbol').textContent = state.chartSymbol;
+  }
+  document.querySelectorAll('.tf-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tf === state.chartInterval);
   });
 
   // Inicializar

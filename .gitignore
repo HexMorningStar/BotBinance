@@ -9,6 +9,8 @@ config.env
 # Bitacora y registros
 bitacora.csv
 *.log
+data/
+auth_audit.log
 
 # Sistema / Editor
 .DS_Store

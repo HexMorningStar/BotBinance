@@ -79,6 +79,21 @@ const config = {
   telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
   telegramChatId: (process.env.TELEGRAM_CHAT_ID || '').trim(),
 
+  // Red y seguridad de acceso remoto (Docker / DigitalOcean)
+  host: (process.env.HOST || '127.0.0.1').trim(),
+  port: Math.max(1, parseInt(process.env.UI_PORT || process.env.PORT || '3000', 10) || 3000),
+  authEnabled: parseBoolean(process.env.AUTH_ENABLED, false),
+  authUsername: (process.env.AUTH_USERNAME || 'admin').trim(),
+  authPasswordHash: (process.env.AUTH_PASSWORD_HASH || '').trim(),
+  sessionSecret: (process.env.SESSION_SECRET || '').trim(),
+  authTotpSecret: (process.env.AUTH_TOTP_SECRET || '').trim().replace(/\s+/g, '').toUpperCase(),
+  sessionTtlHours: Math.max(1, Math.min(168, parseNumber(process.env.SESSION_TTL_HOURS, 12))),
+  cookieSecure: parseBoolean(process.env.COOKIE_SECURE, false),
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+
   logFile: path.resolve(rootDir, (process.env.LOG_FILE || 'bitacora.csv').trim()),
   streamMode: (process.env.STREAM_MODE || 'auto').trim().toLowerCase(),
   listenKeyKeepAliveMin: Math.max(parseNumber(process.env.LISTEN_KEY_KEEPALIVE_MIN, 30), 5),

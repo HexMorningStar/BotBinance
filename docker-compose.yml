@@ -1,0 +1,22 @@
+services:
+  bot-binance:
+    build: .
+    container_name: bot-binance-spot
+    restart: unless-stopped
+    # Importante: expone SOLO en 127.0.0.1 del host.
+    # Usa Nginx + Certbot (HTTPS) o Cloudflare Tunnel delante para acceder desde fuera.
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - ./config.env
+    environment:
+      HOST: "0.0.0.0"
+      UI_PORT: "3000"
+      NODE_ENV: "production"
+    volumes:
+      - ./data:/app/data
+      - ./bitacora.csv:/app/bitacora.csv
+      - ./auth_audit.log:/app/auth_audit.log
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true

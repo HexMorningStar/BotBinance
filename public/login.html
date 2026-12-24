@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Iniciar sesión — Asistente Binance Spot</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="login-body">
+  <main class="login-card">
+    <div class="login-head">
+      <div class="brand-mark">B</div>
+      <div>
+        <h1>Asistente Binance Spot</h1>
+        <p class="subtitle">Acceso protegido · Sesión firmada HttpOnly</p>
+      </div>
+    </div>
+
+    <form id="login-form" class="form" autocomplete="off">
+      <div class="field">
+        <label for="login-user">Usuario</label>
+        <input id="login-user" type="text" required autocomplete="username" placeholder="admin" />
+      </div>
+
+      <div class="field">
+        <label for="login-pass">Contraseña</label>
+        <input id="login-pass" type="password" required autocomplete="current-password" placeholder="••••••••••••" />
+      </div>
+
+      <div id="totp-wrap" class="field hidden">
+        <label for="login-totp">Código 2FA (6 dígitos)</label>
+        <input id="login-totp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456" class="mono" />
+      </div>
+
+      <div id="login-error" class="alert alert-err hidden"></div>
+
+      <button id="login-btn" type="submit" class="btn btn-primary" style="width: 100%; padding: 11px;">
+        Entrar al panel
+      </button>
+    </form>
+
+    <p class="login-foot">
+      Protegido con <strong>scrypt</strong>, bloqueo temporal por fuerza bruta y registro de auditoría.
+    </p>
+  </main>
+
+  <script src="/login.js"></script>
+</body>
+</html>

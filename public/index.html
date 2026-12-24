@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Asistente de Ejecución — Binance Spot</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -36,6 +36,7 @@
           <span id="btn-stream-label">Stream: Off</span>
         </button>
         <button id="btn-refresh" class="btn btn-outline btn-sm tip-bottom tip-right" type="button" data-tip="Vuelve a consultar saldos, órdenes abiertas y bitácora CSV desde Binance.">Actualizar</button>
+        <button id="btn-logout" class="btn btn-danger-outline btn-sm tip-bottom tip-right hidden" type="button" data-tip="Cierra tu sesión actual de forma segura e invalida la cookie.">Salir</button>
       </div>
     </header>
 
@@ -236,9 +237,13 @@
               <dt>Take Profit (neto)</dt>
               <dd id="pv-tp" class="mono text-green">—</dd>
             </div>
-            <div class="preview-cell cell-red" style="grid-column: span 2;" data-tip="Activador (Stop) / precio límite y pérdida neta máxima estimada (puede variar con deslizamiento).">
-              <dt>Stop Loss (activador / límite · neto est.)</dt>
+            <div class="preview-cell cell-red" data-tip="Activador (Stop) / precio límite y pérdida neta máxima estimada (puede variar con deslizamiento).">
+              <dt>Stop Loss (neto est.)</dt>
               <dd id="pv-sl" class="mono text-red">—</dd>
+            </div>
+            <div class="preview-cell cell-violet" data-tip="Relación Riesgo/Beneficio neta (cuánto ganas por cada $1 que arriesgas). >= 1:1.5 suele considerarse favorable.">
+              <dt>Ratio R:R (neto)</dt>
+              <dd id="pv-rr" class="mono">—</dd>
             </div>
           </dl>
         </div>
@@ -342,6 +347,24 @@
 
         <!-- Tab: Bitacora CSV -->
         <div id="tab-bitacora" class="tab-content">
+          <div class="bitacora-toolbar">
+            <div class="bt-filters">
+              <input id="filter-bt-pair" type="text" placeholder="Filtrar par (ej. BTCUSDT)..." />
+              <select id="filter-bt-status">
+                <option value="">Todos los estados</option>
+                <option value="SIMULACION">SIMULACION</option>
+                <option value="FILLED">FILLED</option>
+                <option value="NEW">NEW</option>
+                <option value="PARTIALLY_FILLED">PARTIALLY_FILLED</option>
+                <option value="CANCELED">CANCELED</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+            </div>
+            <div class="bt-meta">
+              <span id="bt-summary-pills" class="bt-pills mono"></span>
+              <a id="btn-export-csv" href="/api/bitacora/download" class="btn btn-outline btn-sm" data-tip="Descarga tu bitacora.csv completa para abrirla en Excel o respaldo.">Descargar CSV</a>
+            </div>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -373,7 +396,15 @@
         </section>
       </div>
     </main>
+    <!-- Barra compacta de configuracion activa (solo lectura) -->
+    <footer class="config-strip" data-tip="Parámetros de seguridad cargados actualmente desde config.env (solo lectura).">
+      <span class="muted">Configuración activa:</span>
+      <span class="mono" id="cfg-strip">Cargando...</span>
+    </footer>
   </div>
+
+  <!-- Contenedor de notificaciones Toast -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- Modal de confirmacion -->
   <div id="confirm-modal" class="modal-backdrop hidden">

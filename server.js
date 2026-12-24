@@ -12,14 +12,62 @@ const path = require('path');
 const { URL } = require('url');
 
 const config = require('./src/config');
+const auth = require('./src/auth');
 const exchange = require('./src/exchange');
 const executor = require('./src/executor');
 const logger = require('./src/logger');
 const UserDataStream = require('./src/stream');
 
-const HOST = '127.0.0.1';
-const PORT = Number(process.env.UI_PORT || 3000);
+auth.validateStartupConfig();
+
+const HOST = config.host;
+const PORT = config.port;
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = path.join(__dirname, 'data');
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function getKlinesCachePath(symbol, interval) {
+  const safeSym = String(symbol).replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const safeTf = String(interval).replace(/[^a-z0-9]/gi, '');
+  return path.join(DATA_DIR, `klines_${safeSym}_${safeTf}.json`);
+}
+
+function mergeAndSaveKlines(symbol, interval, freshCandles, maxCandles = 1000) {
+  const cachePath = getKlinesCachePath(symbol, interval);
+  const byTime = new Map();
+
+  if (fs.existsSync(cachePath)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+      if (Array.isArray(existing)) {
+        for (const c of existing) {
+          if (c && Number.isFinite(c.openTime)) byTime.set(c.openTime, c);
+        }
+      }
+    } catch (_) {
+      // Si el cache esta danado, se reconstruye con los datos frescos
+    }
+  }
+
+  for (const c of freshCandles || []) {
+    if (c && Number.isFinite(c.openTime)) byTime.set(c.openTime, c);
+  }
+
+  const merged = [...byTime.values()]
+    .sort((a, b) => a.openTime - b.openTime)
+    .slice(-maxCandles);
+
+  try {
+    fs.writeFileSync(cachePath, JSON.stringify(merged), 'utf8');
+  } catch (_) {
+    // No bloquear respuesta si falla escritura en disco
+  }
+
+  return merged;
+}
 
 const stream = new UserDataStream();
 
@@ -203,6 +251,11 @@ async function calcularPreview(params) {
     warnings.push(`Saldo libre insuficiente (${freeQuote.toFixed(4)} ${filters.quoteAsset}).`);
   }
 
+  const riskReward =
+    net.netPnlSl < 0 && net.netPnlTp > 0
+      ? Number((net.netPnlTp / Math.abs(net.netPnlSl)).toFixed(2))
+      : null;
+
   return {
     symbol: pair,
     baseAsset: filters.baseAsset,
@@ -228,33 +281,113 @@ async function calcularPreview(params) {
     estimatedPnlSl: net.netPnlSl,
     grossPnlTp: net.grossPnlTp,
     grossPnlSl: net.grossPnlSl,
+    riskReward,
     freeQuote,
     canExecute: warnings.length === 0,
     warnings,
   };
 }
 
+function applySecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+      "connect-src 'self' wss://stream.binance.com:9443 wss://stream.testnet.binance.vision wss://ws-api.binance.com wss://ws-api.testnet.binance.vision; " +
+      "frame-ancestors 'none'; base-uri 'self';"
+  );
+  if (config.cookieSecure) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+}
+
 /**
- * Proteccion anti-CSRF / anti-sitios externos para peticiones POST locales.
+ * Proteccion anti-CSRF / anti-sitios externos para peticiones POST.
  */
 function validarOrigenLocal(req) {
   const origin = req.headers.origin;
   if (origin) {
-    const allowed = [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`];
+    const allowed = [
+      `http://127.0.0.1:${PORT}`,
+      `http://localhost:${PORT}`,
+      ...config.allowedOrigins,
+    ];
+    const hostHeader = req.headers['x-forwarded-host'] || req.headers.host;
+    if (hostHeader) {
+      allowed.push(`https://${hostHeader}`, `http://${hostHeader}`);
+    }
     if (!allowed.includes(origin)) {
-      throw new Error('Origen no autorizado para interactuar con el servidor local.');
+      throw new Error('Origen no autorizado para interactuar con el servidor.');
     }
   }
   if (req.headers['x-requested-with'] !== 'BinanceBotUI') {
-    throw new Error('Falta cabecera de seguridad local (X-Requested-With).');
+    throw new Error('Falta cabecera de seguridad (X-Requested-With).');
   }
 }
 
 const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url, `http://${HOST}:${PORT}`);
+  applySecurityHeaders(res);
+  const urlObj = new URL(req.url, `http://${req.headers.host || `${HOST}:${PORT}`}`);
   const pathname = urlObj.pathname;
 
   try {
+    // --- Rutas publicas de autenticacion ---
+    if (req.method === 'GET' && pathname === '/api/auth/info') {
+      const user = auth.getAuthenticatedUser(req);
+      return sendJson(res, 200, {
+        authEnabled: config.authEnabled,
+        requires2fa: Boolean(config.authTotpSecret),
+        authenticated: Boolean(user),
+        user: user ? user.u : null,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/login') {
+      validarOrigenLocal(req);
+      const body = await readJsonBody(req);
+      const ip = auth.getClientIp(req);
+      const result = auth.attemptLogin({
+        username: body.username,
+        password: body.password,
+        totpCode: body.totpCode,
+        ip,
+      });
+      if (!result.ok) {
+        return sendJson(res, result.status, { error: result.error });
+      }
+      res.setHeader('Set-Cookie', result.cookie);
+      return sendJson(res, 200, { ok: true, user: config.authUsername });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/logout') {
+      validarOrigenLocal(req);
+      const user = auth.getAuthenticatedUser(req);
+      auth.revokeSession(req);
+      auth.appendAudit('LOGOUT', auth.getClientIp(req), user ? user.u : '');
+      res.setHeader('Set-Cookie', auth.buildClearCookie());
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // Permitir cargar la pagina de login y su CSS sin sesion
+    const isPublicAsset =
+      pathname === '/login.html' ||
+      pathname === '/styles.css' ||
+      pathname === '/favicon.ico';
+
+    if (config.authEnabled && !isPublicAsset) {
+      const session = auth.getAuthenticatedUser(req);
+      if (!session) {
+        if (pathname.startsWith('/api/')) {
+          return sendJson(res, 401, { error: 'Sesión requerida. Inicia sesión nuevamente.' });
+        }
+        res.writeHead(302, { Location: '/login.html' });
+        return res.end();
+      }
+    }
+
     if (req.method === 'POST' && pathname.startsWith('/api/')) {
       validarOrigenLocal(req);
     }
@@ -279,6 +412,7 @@ const server = http.createServer(async (req, res) => {
         environment: config.useTestnet ? 'TESTNET' : 'PRODUCCION',
         wsStreamUrl: config.wsStreamUrl,
         dryRun: config.dryRun,
+        authEnabled: config.authEnabled,
         hasCredentials: config.hasCredentials(),
         hasTelegram: config.hasTelegram(),
         minSafetyUsdt: config.minSafetyUsdt,
@@ -438,10 +572,12 @@ const server = http.createServer(async (req, res) => {
 
           let diffPct = null;
           let unrealizedPnlGross = null;
+          let estimatedFeesUsdt = null;
           let unrealizedPnlNet = null;
           let breakEvenPrice = null;
           let distanceToTpPct = null;
           let distanceToSlPct = null;
+          let distanceToBePct = null;
           let progressPct = null;
           let entryMarkerPct = null;
           let beMarkerPct = null;
@@ -452,9 +588,16 @@ const server = http.createServer(async (req, res) => {
             if (currentPrice && currentPrice > 0) {
               diffPct = ((currentPrice - entryPrice) / entryPrice) * 100;
               unrealizedPnlGross = (currentPrice - entryPrice) * quantity;
-              const estFees = (entryPrice + currentPrice) * quantity * feeRate;
-              unrealizedPnlNet = unrealizedPnlGross - estFees;
-              stateLabel = unrealizedPnlNet >= 0 ? 'EN_GANANCIA' : 'EN_PERDIDA';
+              estimatedFeesUsdt = (entryPrice + currentPrice) * quantity * feeRate;
+              unrealizedPnlNet = unrealizedPnlGross - estimatedFeesUsdt;
+              distanceToBePct = ((breakEvenPrice - currentPrice) / currentPrice) * 100;
+              if (unrealizedPnlNet >= 0) {
+                stateLabel = 'EN_GANANCIA';
+              } else if (currentPrice > entryPrice) {
+                stateLabel = 'CUBRIENDO_COMISION';
+              } else {
+                stateLabel = 'EN_PERDIDA';
+              }
             }
           }
 
@@ -487,6 +630,8 @@ const server = http.createServer(async (req, res) => {
             entryDate,
             currentPrice,
             breakEvenPrice,
+            feePct: Number(config.estimatedFeePct || 0.1),
+            estimatedFeesUsdt,
             tpPrice,
             slStopPrice,
             slLimitPrice,
@@ -495,6 +640,7 @@ const server = http.createServer(async (req, res) => {
             unrealizedPnlNet,
             distanceToTpPct,
             distanceToSlPct,
+            distanceToBePct,
             progressPct,
             entryMarkerPct,
             beMarkerPct,
@@ -535,13 +681,26 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // --- Velas (klines) publicas para grafico visual ---
+    // --- Velas (klines) publicas con persistencia local y relleno automatico ---
     if (req.method === 'GET' && pathname === '/api/klines') {
       const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
       const interval = (urlObj.searchParams.get('interval') || '15m').trim();
-      const limit = parseInt(urlObj.searchParams.get('limit') || '96', 10);
-      const candles = await exchange.getKlines(symbol, interval, limit);
-      return sendJson(res, 200, { symbol, interval, candles });
+      const limit = parseInt(urlObj.searchParams.get('limit') || '300', 10);
+      const fresh = await exchange.getKlines(symbol, interval, limit);
+      const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
+      return sendJson(res, 200, { symbol, interval, candles, persistedCount: candles.length });
+    }
+
+    // --- Descargar bitacora.csv ---
+    if (req.method === 'GET' && pathname === '/api/bitacora/download') {
+      logger.ensureCsvFile();
+      const csvContent = fs.readFileSync(config.logFile, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${path.basename(config.logFile)}"`,
+        'Cache-Control': 'no-store',
+      });
+      return res.end(csvContent);
     }
 
     // --- Bitacora CSV ---
@@ -614,6 +773,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { active });
     }
 
+    // --- Mover SL a Break-even (reemplaza OCO existente) ---
+    if (req.method === 'POST' && pathname === '/api/move-sl-be') {
+      const body = await readJsonBody(req);
+      const resBe = await executor.moverSlABreakEven(body);
+      broadcastEvent('log', {
+        level: 'ok',
+        message: `SL movido a Break-even en ${resBe.symbol} (OCO #${resBe.ocoOrderListId}).`,
+      });
+      return sendJson(res, 200, resBe);
+    }
+
     // --- Proteger manualmente saldo existente con OCO ---
     if (req.method === 'POST' && pathname === '/api/protect-oco') {
       const body = await readJsonBody(req);
@@ -684,19 +854,25 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  const url = `http://${HOST}:${PORT}`;
+  const url = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
   console.log('\n============================================================');
   console.log('   INTERFAZ GRAFICA - BOT BINANCE SPOT');
   console.log('============================================================');
-  console.log(` URL local: ${url}`);
+  console.log(` Bind:      ${HOST}:${PORT} (${url})`);
   console.log(` Entorno:   ${config.useTestnet ? 'TESTNET' : 'PRODUCCION (!)'} | Modo: ${config.dryRun ? 'DRY_RUN (simulacion)' : 'REAL (!)'}`);
   console.log(` Claves:    ${config.hasCredentials() ? 'Configuradas' : 'No configuradas'}`);
-  console.log(' (Solo accesible desde tu equipo: 127.0.0.1)');
+  console.log(` Auth:      ${config.authEnabled ? `ACTIVA${config.authTotpSecret ? ' + 2FA TOTP' : ''}` : 'Desactivada (solo local)'}`);
+  if (HOST === '0.0.0.0' && !config.authEnabled) {
+    console.warn(' ADVERTENCIA CRITICA: HOST=0.0.0.0 sin AUTH_ENABLED=true! NO expongas este puerto a internet.');
+  }
   console.log('============================================================\n');
 });
 
-process.on('SIGINT', async () => {
-  console.log('\nCerrando servidor y stream de forma segura...');
+async function shutdown(signal) {
+  console.log(`\nRecibido ${signal}. Cerrando servidor y stream de forma segura...`);
   await stream.stop();
   server.close(() => process.exit(0));
-});
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

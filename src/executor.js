@@ -777,9 +777,111 @@ async function cierreEmergenciaMercado({ symbol, quantity }) {
   }
 }
 
+/**
+ * Mueve el Stop Loss de una OCO activa al punto de equilibrio (Break-even).
+ * Solo procede si el precio actual ya esta por encima del Break-even.
+ */
+async function moverSlABreakEven({ symbol, tpPrice, quantity, breakEvenPrice }) {
+  if (inFlight) {
+    throw new Error('Hay otra operacion en curso. Intenta de nuevo en unos segundos.');
+  }
+  inFlight = true;
+  try {
+    const pair = String(symbol || '').trim().toUpperCase();
+    const targetBe = Number(breakEvenPrice);
+    const keepTp = Number(tpPrice);
+    if (!pair) throw new Error('Debes indicar el par Spot.');
+    if (!Number.isFinite(targetBe) || targetBe <= 0) throw new Error('Break-even invalido.');
+    if (!Number.isFinite(keepTp) || keepTp <= targetBe) throw new Error('El Take Profit debe ser mayor al Break-even.');
+
+    const [filters, livePrice] = await Promise.all([
+      exchange.getSymbolFilters(pair),
+      exchange.getTickerPrice(pair),
+    ]);
+
+    if (livePrice <= targetBe) {
+      throw new Error(
+        `El precio actual (${livePrice}) aun no supera el Break-even (${targetBe.toFixed(4)}). Espera a estar en ganancia neta.`
+      );
+    }
+
+    const slStopStr = exchange.formatByStep(targetBe, filters.tickSize);
+    const slLimitStr = exchange.formatByStep(targetBe * 0.9985, filters.tickSize);
+    const tpStr = exchange.formatByStep(keepTp, filters.tickSize);
+
+    if (Number(slStopStr) >= livePrice) {
+      throw new Error(
+        `El precio actual (${livePrice}) esta demasiado pegado al Break-even (${slStopStr}). Espera un pequeño margen extra.`
+      );
+    }
+    if (Number(slLimitStr) >= Number(slStopStr)) {
+      throw new Error(`El limite del SL (${slLimitStr}) quedo >= activador (${slStopStr}) tras redondear.`);
+    }
+
+    // Cancela las ordenes abiertas SELL de ese par (OCO actual)
+    const open = await exchange.getOpenOrders(pair);
+    for (const o of open) {
+      if (o.side === 'SELL') {
+        try {
+          await exchange.cancelOrder(pair, o.orderId);
+        } catch (err) {
+          logger.warn(`No se pudo cancelar orden ${o.orderId}: ${err.message}`);
+        }
+      }
+    }
+
+    // Espera minima para que Binance libere el saldo bloqueado
+    await sleep(350);
+    const freeBase = await exchange.getFreeBalance(filters.baseAsset);
+    const desiredQty = Number(quantity) > 0 ? Math.min(Number(quantity), freeBase) : freeBase;
+    const sellQtyStr = exchange.formatByStep(desiredQty, filters.stepSize);
+    if (Number(sellQtyStr) <= 0 || Number(sellQtyStr) < filters.minQty) {
+      throw new Error(`Saldo libre insuficiente (${sellQtyStr} ${filters.baseAsset}) tras cancelar la OCO anterior.`);
+    }
+
+    const ocoResult = await exchange.placeOcoSellOrder({
+      symbol: pair,
+      quantity: sellQtyStr,
+      tpPrice: tpStr,
+      slStopPrice: slStopStr,
+      slLimitPrice: slLimitStr,
+      listClientOrderId: makeClientId('be'),
+    });
+
+    logger.registrarEvento({
+      par: pair,
+      order_id: ocoResult.orderListId || '',
+      tipo: 'OCO',
+      lado: 'SELL',
+      precio: tpStr,
+      cantidad: sellQtyStr,
+      total_usdt: (Number(sellQtyStr) * livePrice).toFixed(4),
+      estado: 'NEW',
+      nota: `SL movido a BREAK-EVEN | TP=${tpStr} | SL=${slStopStr}/${slLimitStr}`,
+    });
+
+    await notifier.enviarAlerta(
+      `SL movido a Break-even: ${pair}`,
+      `OCO #${ocoResult.orderListId}\nTP: ${tpStr} | SL BE: ${slStopStr}/${slLimitStr}`
+    );
+
+    return {
+      symbol: pair,
+      ocoOrderListId: ocoResult.orderListId,
+      quantity: sellQtyStr,
+      tpPrice: tpStr,
+      slStopPrice: slStopStr,
+      slLimitPrice: slLimitStr,
+    };
+  } finally {
+    inFlight = false;
+  }
+}
+
 module.exports = {
   ejecutarOperacion,
   protegerConOco,
+  moverSlABreakEven,
   cierreEmergenciaMercado,
   calcularMetricasNetas,
   isKillSwitchActive,

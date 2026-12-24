@@ -320,7 +320,7 @@ async function getKlines(symbol, interval = '15m', limit = 100) {
   if (!ALLOWED_INTERVALS.has(tf)) {
     throw new Error(`Temporalidad invalida: ${tf}.`);
   }
-  const safeLimit = Math.min(200, Math.max(20, parseInt(limit, 10) || 100));
+  const safeLimit = Math.min(500, Math.max(20, parseInt(limit, 10) || 100));
 
   try {
     const { data } = await http.get('/api/v3/klines', {
