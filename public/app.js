@@ -701,6 +701,7 @@
     if (changed) {
       $('tracker-updated').textContent = `LIVE ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
       renderTracker();
+      renderFsTradeHud();
     }
   }
 
@@ -1360,6 +1361,103 @@
     );
     handlePreview();
   });
+  function renderFsTradeHud() {
+    const hud = $('fs-trade-hud');
+    const panel = document.querySelector('.chart-panel');
+    if (!hud || !panel) return;
+    if (!panel.classList.contains('is-fullscreen')) {
+      hud.classList.add('hidden');
+      return;
+    }
+
+    const pos = (state.trackerItems || []).find(
+      (i) => i.kind === 'POSITION' && i.symbol === state.chartSymbol
+    );
+    if (!pos) {
+      hud.innerHTML = `<span class="muted">Sin operación abierta en <b>${escapeHtml(state.chartSymbol)}</b> · Alertas, Stream y Telegram siguen activos en segundo plano.</span>`;
+      hud.classList.remove('hidden');
+      return;
+    }
+
+    const isWin = pos.stateLabel === 'EN_GANANCIA';
+    const isCov = pos.stateLabel === 'CUBRIENDO_COMISION';
+    const pillCls = isWin ? 'st-ok' : isCov ? 'st-warn' : 'st-err';
+    const pillTxt = isWin ? 'EN GANANCIA' : isCov ? 'CUBRIENDO COMISIÓN' : 'EN PÉRDIDA';
+    const pct = pos.diffPct !== null ? `${pos.diffPct >= 0 ? '+' : ''}${pos.diffPct.toFixed(2)}%` : '—';
+    const net = pos.unrealizedPnlNet !== null ? `${pos.unrealizedPnlNet >= 0 ? '+' : ''}$${pos.unrealizedPnlNet.toFixed(4)}` : '—';
+
+    hud.innerHTML =
+      `<span class="status-pill ${pillCls}">${pillTxt}</span>` +
+      `<span>Entrada: <b class="text-blue">${formatPrice(pos.entryPrice)}</b></span>` +
+      `<span>Actual: <b>${formatPrice(pos.currentPrice)}</b></span>` +
+      `<span>Var: <b class="${isWin ? 'text-green' : isCov ? 'text-amber' : 'text-red'}">${pct}</b></span>` +
+      `<span>Neto est.: <b class="${isWin ? 'text-green' : isCov ? 'text-amber' : 'text-red'}">${net}</b></span>` +
+      (pos.breakEvenPrice ? `<span>BE: <b class="text-silver">${formatPrice(pos.breakEvenPrice)}</b></span>` : '') +
+      (pos.tpPrice ? `<span>TP: <b class="text-green">${formatPrice(pos.tpPrice)}</b></span>` : '') +
+      (pos.slStopPrice ? `<span>SL: <b class="text-red">${formatPrice(pos.slStopPrice)}</b></span>` : '') +
+      `<span class="muted" style="margin-left:auto;">🔔 Notificaciones activas</span>`;
+    hud.classList.remove('hidden');
+  }
+
+  function toggleChartFullscreen(forceState) {
+    const panel = document.querySelector('.chart-panel');
+    const btn = $('btn-chart-fullscreen');
+    if (!panel) return;
+    const next = typeof forceState === 'boolean' ? forceState : !panel.classList.contains('is-fullscreen');
+    panel.classList.toggle('is-fullscreen', next);
+    if (btn) {
+      btn.textContent = next ? '✕ Salir (Esc)' : '⛶ Pantalla completa';
+      btn.classList.toggle('fs-btn-active', next);
+    }
+
+    if (next) {
+      // Cargar lineas reales de la posicion activa en este par si existe
+      const pos = (state.trackerItems || []).find(
+        (i) => i.kind === 'POSITION' && i.symbol === state.chartSymbol
+      );
+      if (pos) {
+        state.lastPreview = {
+          symbol: pos.symbol,
+          buyPrice: pos.entryPrice ? formatPrice(pos.entryPrice) : null,
+          breakEvenPrice: pos.breakEvenPrice ? formatPrice(pos.breakEvenPrice) : null,
+          tpPrice: pos.tpPrice ? formatPrice(pos.tpPrice) : null,
+          slStopPrice: pos.slStopPrice ? formatPrice(pos.slStopPrice) : null,
+          slLimitPrice: pos.slLimitPrice ? formatPrice(pos.slLimitPrice) : null,
+        };
+        drawChart();
+      }
+      renderFsTradeHud();
+      if (panel.requestFullscreen && !document.fullscreenElement) {
+        panel.requestFullscreen().catch(() => {});
+      }
+    } else {
+      renderFsTradeHud();
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    setTimeout(() => {
+      if (state.tvChart) {
+        const container = $('tv-chart-container');
+        if (container) state.tvChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+        setIdealChartView();
+      }
+    }, 120);
+  }
+
+  $('btn-chart-fullscreen')?.addEventListener('click', () => toggleChartFullscreen());
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && document.querySelector('.chart-panel')?.classList.contains('is-fullscreen')) {
+      toggleChartFullscreen(false);
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.querySelector('.chart-panel')?.classList.contains('is-fullscreen')) {
+      toggleChartFullscreen(false);
+    }
+  });
+
   $('btn-chart-fit').addEventListener('click', () => {
     setIdealChartView();
   });

@@ -313,9 +313,13 @@
                   <button id="btn-toggle-ema" class="btn btn-outline btn-sm ema-on" type="button" title="Mostrar u ocultar medias EMA 20 y EMA 50 como referencia visual.">EMA</button>
                   <button id="btn-chart-fit" class="btn btn-outline btn-sm" type="button" title="Restablecer vista ideal de velas.">Ajustar</button>
                   <button id="btn-chart-refresh" class="btn btn-outline btn-sm" type="button" title="Recargar histórico y reconectar stream LIVE.">↻</button>
+                  <button id="btn-chart-fullscreen" class="btn btn-outline btn-sm" type="button" title="Abrir gráfico en pantalla completa (modo vigilancia) con los indicadores de tu operación activa. No detiene alertas ni Telegram.">⛶ Pantalla completa</button>
                   <button id="btn-toggle-ticket" class="btn btn-primary btn-sm" type="button" title="Mostrar u ocultar el formulario de nueva operación.">+ Nueva operación</button>
                 </div>
               </div>
+
+              <!-- HUD compacto visible en pantalla completa con indicadores en vivo de la operacion activa -->
+              <div id="fs-trade-hud" class="fs-trade-hud hidden mono"></div>
 
               <div class="chart-wrap">
                 <div id="tv-chart-container"></div>

@@ -2555,3 +2555,50 @@ body[data-density="compact"] td {
     height: 300px;
   }
 }
+
+/* Modo vigilancia en PANTALLA COMPLETA (mantiene alertas, WS y Telegram activos) */
+.chart-panel.is-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 260 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  padding: 14px 18px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: var(--surface) !important;
+  overflow-y: auto !important;
+}
+
+.chart-panel.is-fullscreen .chart-wrap {
+  flex: 1 1 auto !important;
+  min-height: 380px !important;
+  height: auto !important;
+}
+
+.chart-panel.is-fullscreen .context-card {
+  display: none;
+}
+
+.fs-trade-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--duck);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.fs-btn-active {
+  background: var(--ink) !important;
+  color: var(--duck) !important;
+  border-color: var(--ink) !important;
+}
