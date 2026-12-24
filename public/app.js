@@ -16,7 +16,6 @@
       const payload = {
         symbol: state.chartSymbol,
         interval: state.chartInterval,
-        lastPreview: state.lastPreview,
         visibleRange: state.tvChart ? state.tvChart.timeScale().getVisibleRange() : null,
       };
       localStorage.setItem(CHART_STATE_KEY, JSON.stringify(payload));
@@ -30,7 +29,7 @@
     balances: [],
     openOrders: [],
     bitacora: [],
-    lastPreview: savedChart.lastPreview || null,
+    lastPreview: null,
     pendingPayload: null,
     // Grafico TradingView Lightweight Charts + WebSocket LIVE
     chartSymbol: savedChart.symbol || 'BTCUSDT',
@@ -358,7 +357,7 @@
   }
 
   function renderPreview(pv) {
-    state.lastPreview = pv;
+    state.lastPreview = pv ? { ...pv, source: 'preview' } : null;
     $('preview-box').classList.remove('hidden');
     $('preview-price-now').textContent = `Actual: ${pv.currentPrice}`;
     $('pv-buy').textContent = `${pv.buyPrice} ${pv.quoteAsset}`;
@@ -673,12 +672,46 @@
       .join('');
   }
 
+  function syncChartLinesWithTracker() {
+    const pos = (state.trackerItems || []).find(
+      (i) => i.kind === 'POSITION' && i.symbol === state.chartSymbol
+    );
+    if (pos) {
+      // Si hay una posicion activa en el par visible, priorizar siempre sus niveles reales en vivo
+      if (!state.lastPreview || state.lastPreview.symbol !== pos.symbol || state.lastPreview.source !== 'preview') {
+        state.lastPreview = {
+          symbol: pos.symbol,
+          source: 'position',
+          buyPrice: pos.entryPrice ? formatPrice(pos.entryPrice) : null,
+          breakEvenPrice: pos.breakEvenPrice ? formatPrice(pos.breakEvenPrice) : null,
+          tpPrice: pos.tpPrice ? formatPrice(pos.tpPrice) : null,
+          slStopPrice: pos.slStopPrice ? formatPrice(pos.slStopPrice) : null,
+          slLimitPrice: pos.slLimitPrice ? formatPrice(pos.slLimitPrice) : null,
+        };
+      }
+      drawChart();
+      renderFsTradeHud();
+      return;
+    }
+
+    // No hay posicion activa en este par: limpiar cualquier linea de operacion pasada
+    if (state.lastPreview && state.lastPreview.source !== 'preview') {
+      state.lastPreview = null;
+      drawChart();
+      renderFsTradeHud();
+    } else if (state.lastPreview && state.lastPreview.symbol !== state.chartSymbol) {
+      drawChart();
+      renderFsTradeHud();
+    }
+  }
+
   async function refreshTracker() {
     try {
       const data = await api('/api/tracker');
       state.trackerItems = data.items || [];
       $('tracker-updated').textContent = `Actualizado ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
       renderTracker();
+      syncChartLinesWithTracker();
       syncMultiStream();
     } catch (err) {
       $('tracker-updated').textContent = `Error: ${err.message}`;
@@ -731,7 +764,13 @@
       $('perf-winloss').textContent = `${p.wins} G / ${p.losses} P`;
       $('perf-avg').textContent = `+$${p.avgWin.toFixed(3)} / $${p.avgLoss.toFixed(3)}`;
       $('perf-dd').textContent = `Max drawdown: $${p.maxDrawdown.toFixed(4)}`;
-      const feeStr = Object.entries(p.feesByAsset || {}).map(([a, v]) => `${v} ${a}`).join(' · ');
+      const formatAssetFee = (val) => {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return String(val);
+        if (Math.abs(n) < 0.0001 && n !== 0) return n.toFixed(8).replace(/\.?0+$/, '');
+        return n.toFixed(8).replace(/\.?0+$/, '');
+      };
+      const feeStr = Object.entries(p.feesByAsset || {}).map(([a, v]) => `${formatAssetFee(v)} ${a}`).join(' · ');
       $('perf-fees').textContent = feeStr || '0';
 
       if ((p.recentClosed || []).length === 0) {
@@ -1271,6 +1310,9 @@
       renderOpenOrders();
       renderBitacora();
       await refreshTracker();
+      if ($('view-performance') && !$('view-performance').classList.contains('hidden')) {
+        await loadPerformance();
+      }
     } catch (err) {
       showFeedback(err.message, 'err');
       appendFeed('error', err.message);
@@ -1386,6 +1428,11 @@
         );
         if (row.estado === 'FILLED') playChime('ok');
         else if (row.estado === 'ERROR' || row.estado === 'REJECTED') playChime('error');
+        if (row.estado === 'FILLED' || row.estado === 'CANCELED' || row.estado === 'EXPIRED') {
+          setTimeout(() => {
+            refreshAll().catch(() => {});
+          }, 400);
+        }
       } catch (_) {}
     });
     es.addEventListener('log', (ev) => {
@@ -1538,6 +1585,7 @@
       if (pos) {
         state.lastPreview = {
           symbol: pos.symbol,
+          source: 'position',
           buyPrice: pos.entryPrice ? formatPrice(pos.entryPrice) : null,
           breakEvenPrice: pos.breakEvenPrice ? formatPrice(pos.breakEvenPrice) : null,
           tpPrice: pos.tpPrice ? formatPrice(pos.tpPrice) : null,
@@ -2080,6 +2128,7 @@
       state.chartSymbol = it.symbol;
       state.lastPreview = {
         symbol: it.symbol,
+        source: 'position',
         buyPrice: it.entryPrice ? formatPrice(it.entryPrice) : null,
         breakEvenPrice: it.breakEvenPrice ? formatPrice(it.breakEvenPrice) : null,
         tpPrice: it.tpPrice ? formatPrice(it.tpPrice) : null,
