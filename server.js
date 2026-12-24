@@ -851,7 +851,7 @@ const server = http.createServer(async (req, res) => {
       };
       const [htfInterval, htf2Interval] = htfMap[interval] || ['1h', '4h'];
 
-      const [fresh, htfFresh, htf2Fresh, orderBook] = await Promise.all([
+      const [fresh, htfFresh, htf2Fresh, orderBook, btc15, btc1h] = await Promise.all([
         exchange.getKlines(symbol, interval, 150),
         htfInterval === interval
           ? Promise.resolve(null)
@@ -860,6 +860,8 @@ const server = http.createServer(async (req, res) => {
           ? Promise.resolve(null)
           : exchange.getKlines(symbol, htf2Interval, 100).catch(() => null),
         exchange.getOrderBookSnapshot(symbol, 20),
+        symbol !== 'BTCUSDT' ? exchange.getKlines('BTCUSDT', '15m', 60).catch(() => null) : Promise.resolve(null),
+        symbol !== 'BTCUSDT' ? exchange.getKlines('BTCUSDT', '1h', 60).catch(() => null) : Promise.resolve(null),
       ]);
 
       const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
@@ -880,7 +882,46 @@ const server = http.createServer(async (req, res) => {
         htf2Candles,
         orderBook,
       });
+
+      if (symbol !== 'BTCUSDT' && btc15 && btc1h && btc1h.length >= 50) {
+        const t15 = analytics.inferTrend(btc15.slice(0, -1));
+        const t1h = analytics.inferTrend(btc1h.slice(0, -1));
+        const cNow = btc1h[btc1h.length - 1].close;
+        const cPrev = btc1h[Math.max(0, btc1h.length - 5)].close;
+        const chg4hPct = cPrev > 0 ? Number((((cNow - cPrev) / cPrev) * 100).toFixed(2)) : 0;
+        let tone = 'neutral';
+        if (t15.label === 'Alcista' && t1h.label === 'Alcista') tone = 'ok';
+        else if (t15.label === 'Bajista' && t1h.label === 'Bajista') tone = 'err';
+        else if (chg4hPct <= -1.2) tone = 'warn';
+        ctx.btcRef = {
+          trend15m: t15.label,
+          trend1h: t1h.label,
+          chg4hPct,
+          tone,
+        };
+      } else {
+        ctx.btcRef = null;
+      }
+
       return sendJson(res, 200, ctx);
+    }
+
+    // --- Backtest rapido del score de contexto sobre hasta 500 velas historicas ---
+    if (req.method === 'GET' && pathname === '/api/context-backtest') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const horizonBars = Math.min(48, Math.max(4, parseInt(urlObj.searchParams.get('horizon') || '16', 10)));
+      const minScore = Math.min(90, Math.max(50, parseInt(urlObj.searchParams.get('minScore') || '65', 10)));
+      const fresh = await exchange.getKlines(symbol, interval, 500);
+      const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
+      const bt = analytics.runContextBacktest({
+        symbol,
+        interval,
+        candles,
+        horizonBars,
+        minScore,
+      });
+      return sendJson(res, 200, bt);
     }
 
     // --- Velas (klines) publicas con persistencia local y relleno automatico ---

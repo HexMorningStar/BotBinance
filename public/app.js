@@ -153,6 +153,7 @@
   }
 
   function getFormPayload() {
+    const tagEl = $('input-entry-tag');
     return {
       symbol: $('input-symbol').value.trim().toUpperCase(),
       usdtAmount: Number($('input-amount').value),
@@ -160,6 +161,7 @@
       slTriggerPct: Number($('input-sl-trigger').value),
       slLimitPct: Number($('input-sl-limit').value),
       limitOffsetPct: Number($('input-offset').value),
+      entryTag: tagEl ? tagEl.value.trim() : '',
     };
   }
 
@@ -379,8 +381,12 @@
     }
 
     const warnBox = $('preview-warnings');
-    if (pv.warnings && pv.warnings.length > 0) {
-      warnBox.textContent = pv.warnings.join(' ');
+    const allWarnings = [...(pv.warnings || [])];
+    if (pv.riskReward !== null && pv.riskReward !== undefined && Number(pv.riskReward) < 1.3) {
+      allWarnings.push(`Relación R:R baja (1:${pv.riskReward}). Idealmente busca ≥ 1:1.5 para que las ganancias compensen los SL.`);
+    }
+    if (allWarnings.length > 0) {
+      warnBox.textContent = allWarnings.join(' ');
       warnBox.classList.remove('hidden');
     } else {
       warnBox.classList.add('hidden');
@@ -1224,6 +1230,40 @@
               ? 'badge-red'
               : 'badge-neutral'
       }`;
+
+      // Actualizar semáforo de 3 colores
+      const tlRed = $('tl-red');
+      const tlYellow = $('tl-yellow');
+      const tlGreen = $('tl-green');
+      if (tlRed && tlYellow && tlGreen) {
+        tlRed.classList.toggle('is-active', ctx.statusTone === 'err');
+        tlYellow.classList.toggle('is-active', ctx.statusTone === 'neutral' || ctx.statusTone === 'warn');
+        tlGreen.classList.toggle('is-active', ctx.statusTone === 'ok');
+      }
+
+      // Referencia BTC cuando se analiza una altcoin
+      const btcRefEl = $('ctx-btc-ref');
+      if (btcRefEl) {
+        if (ctx.btcRef) {
+          const b = ctx.btcRef;
+          btcRefEl.textContent = `BTC 15m:${b.trend15m} · 1h:${b.trend1h} (${b.chg4hPct >= 0 ? '+' : ''}${b.chg4hPct}% 4h)`;
+          btcRefEl.className = `badge ${
+            b.tone === 'ok' ? 'badge-green' : b.tone === 'err' ? 'badge-red' : b.tone === 'warn' ? 'badge-warn' : 'badge-neutral'
+          }`;
+          btcRefEl.classList.remove('hidden');
+        } else {
+          btcRefEl.classList.add('hidden');
+        }
+      }
+
+      // Aviso BNB bajo (< $1 aprox) para comisiones
+      const bnbWarnEl = $('ctx-bnb-warn');
+      if (bnbWarnEl) {
+        const bnbBal = (state.balances || []).find((x) => x.asset === 'BNB');
+        const bnbQty = bnbBal ? Number(bnbBal.free) + Number(bnbBal.locked) : 0;
+        const showBnbWarn = state.status && state.status.hasCredentials && bnbQty < 0.002;
+        bnbWarnEl.classList.toggle('hidden', !showBnbWarn);
+      }
       const prosList = ctx.pros || [];
       const consList = ctx.cons || [];
       const proSum = prosList.reduce((s, f) => s + f.impact, 0);
@@ -1586,6 +1626,91 @@
 
   $('btn-chart-refresh').addEventListener('click', loadCandles);
   $('btn-ctx-refresh')?.addEventListener('click', loadEntryContext);
+
+  // Quick-chips para motivo / etiqueta de entrada
+  document.querySelectorAll('.chip-tag').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = $('input-entry-tag');
+      if (inp) inp.value = btn.dataset.tag || '';
+    });
+  });
+
+  // Backtest rápido sobre hasta 500 velas históricas cerradas
+  $('btn-run-backtest')?.addEventListener('click', async () => {
+    const out = $('ctx-bt-result');
+    const btn = $('btn-run-backtest');
+    if (!out || !btn) return;
+    const symbol = $('input-symbol').value.trim().toUpperCase() || state.chartSymbol || 'BTCUSDT';
+    const interval = state.chartInterval || '15m';
+    btn.disabled = true;
+    out.textContent = `Analizando hasta 500 velas de ${symbol} (${interval})...`;
+    try {
+      const bt = await api(
+        `/api/context-backtest?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&horizon=16&minScore=65`
+      );
+      if (!bt || !bt.available) {
+        out.textContent = (bt && bt.message) || 'No hay suficientes velas para backtest.';
+        return;
+      }
+      if (bt.totalEvents === 0) {
+        out.textContent = `En ${bt.candlesTested} velas no hubo eventos con score ≥${bt.minScore} (volatilidad controlada).`;
+        return;
+      }
+      const rowsHtml = (bt.recentEvents || [])
+        .map(
+          (e) =>
+            `<span class="mono" style="margin-right:10px;">${escapeHtml(String(e.score))}pts → <b class="${e.retPct >= 0 ? 'text-green' : 'text-red'}">${e.retPct >= 0 ? '+' : ''}${e.retPct}%</b> <span class="muted">(DD ${e.maxDrawdownPct}%)</span></span>`
+        )
+        .join('');
+      out.innerHTML =
+        `<div class="ctx-bt-kpis">
+          <div class="ctx-bt-kpi"><span>Eventos (≥${bt.minScore})</span><b class="mono">${bt.totalEvents}</b></div>
+          <div class="ctx-bt-kpi"><span>% Positivos</span><b class="mono ${bt.winRatePct >= 50 ? 'text-green' : 'text-red'}">${bt.winRatePct}% (${bt.wins}/${bt.totalEvents})</b></div>
+          <div class="ctx-bt-kpi"><span>Retorno medio</span><b class="mono ${bt.avgRetPct >= 0 ? 'text-green' : 'text-red'}">${bt.avgRetPct >= 0 ? '+' : ''}${bt.avgRetPct}%</b></div>
+          <div class="ctx-bt-kpi"><span>Caída máx. media</span><b class="mono text-red">${bt.avgDrawdownPct}%</b></div>
+          <div class="ctx-bt-kpi"><span>Alcance máx. medio</span><b class="mono text-green">+${bt.avgMaxGainPct}%</b></div>
+        </div>
+        <div style="margin-top:6px; font-size:11px;">Últimos (${bt.horizonBars} velas horizonte): ${rowsHtml}</div>
+        <div class="muted" style="margin-top:4px; font-size:11px;">${bt.candlesTested} velas evaluadas · Resultado pasado NO garantiza rendimiento futuro.</div>`;
+    } catch (err) {
+      out.textContent = `Error en backtest: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Alertas históricas (+4h / +24h) cargadas al abrir el panel
+  $('ctx-outcomes-acc')?.addEventListener('toggle', async (ev) => {
+    if (!ev.target.open) return;
+    const body = $('ctx-outcomes-body');
+    if (!body) return;
+    try {
+      const data = await api('/api/alerts');
+      const s = data && data.outcomeStats;
+      if (!s || !s.totalAlerts) {
+        body.textContent = 'Aún no hay alertas FAVORABLE registradas en producción.';
+        return;
+      }
+      const rows = (s.recent || [])
+        .map((o) => {
+          const t = String(o.createdAt || '').replace('T', ' ').slice(0, 16);
+          const p4 = o.pct4h !== null && o.pct4h !== undefined ? `${o.pct4h >= 0 ? '+' : ''}${o.pct4h}%` : 'pend.';
+          const p24 = o.pct24h !== null && o.pct24h !== undefined ? `${o.pct24h >= 0 ? '+' : ''}${o.pct24h}%` : 'pend.';
+          return `<div class="mono" style="font-size:11px; padding:2px 0; border-bottom:1px dashed var(--border);">${escapeHtml(t)} · <b>${escapeHtml(o.symbol)}</b> (${o.score}pts @ ${escapeHtml(String(o.alertPrice))}) → 4h: <b>${p4}</b> · 24h: <b>${p24}</b></div>`;
+        })
+        .join('');
+      body.innerHTML =
+        `<div class="ctx-bt-kpis" style="margin-bottom:6px;">
+          <div class="ctx-bt-kpi"><span>Total alertas</span><b class="mono">${s.totalAlerts}</b></div>
+          <div class="ctx-bt-kpi"><span>Acierto +4h</span><b class="mono">${s.winRate4h !== null ? `${s.winRate4h}% (${s.evaluated4h})` : `0 eval.`}</b></div>
+          <div class="ctx-bt-kpi"><span>Prom. +4h</span><b class="mono">${s.avg4h !== null ? `${s.avg4h >= 0 ? '+' : ''}${s.avg4h}%` : '—'}</b></div>
+          <div class="ctx-bt-kpi"><span>Acierto +24h</span><b class="mono">${s.winRate24h !== null ? `${s.winRate24h}% (${s.evaluated24h})` : `0 eval.`}</b></div>
+          <div class="ctx-bt-kpi"><span>Prom. +24h</span><b class="mono">${s.avg24h !== null ? `${s.avg24h >= 0 ? '+' : ''}${s.avg24h}%` : '—'}</b></div>
+        </div>${rows}`;
+    } catch (err) {
+      body.textContent = `Error cargando historial: ${err.message}`;
+    }
+  });
   $('btn-apply-sl')?.addEventListener('click', () => {
     const ctx = state.lastContext;
     if (!ctx || !ctx.suggestion) return;

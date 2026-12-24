@@ -463,9 +463,94 @@ function analyzeEntryContext({
   };
 }
 
+/**
+ * Backtest rapido del score de contexto sobre velas historicas cerradas.
+ * Evalua cuando el score >= minScore y mide el retorno y max drawdown
+ * en las siguientes `horizonBars` velas (ej. 16 velas de 15m = 4h).
+ * Respeta un cooldown de `horizonBars` velas para evitar contar el mismo evento varias veces.
+ */
+function runContextBacktest({
+  symbol,
+  interval,
+  candles,
+  horizonBars = 16,
+  minScore = 65,
+}) {
+  if (!Array.isArray(candles) || candles.length < 70 + horizonBars) {
+    return {
+      symbol,
+      interval,
+      available: false,
+      message: `Se necesitan al menos ${70 + horizonBars} velas para evaluar.`,
+    };
+  }
+
+  const events = [];
+  const startIdx = 60;
+  const endIdx = candles.length - horizonBars - 1;
+  let lastTriggerIdx = -horizonBars;
+
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    if (i - lastTriggerIdx < Math.max(4, Math.floor(horizonBars / 2))) continue;
+    const slice = candles.slice(Math.max(0, i - 120), i + 1);
+    const ctx = analyzeEntryContext({ symbol, interval, candles: slice });
+    if (!ctx || !ctx.available) continue;
+    if (ctx.score < minScore || ctx.volatilityLevel === 'Alta') continue;
+
+    const entry = candles[i].close;
+    const exitBar = candles[i + horizonBars];
+    const exit = exitBar.close;
+    let minLow = entry;
+    let maxHigh = entry;
+    for (let j = i + 1; j <= i + horizonBars; j += 1) {
+      if (candles[j].low < minLow) minLow = candles[j].low;
+      if (candles[j].high > maxHigh) maxHigh = candles[j].high;
+    }
+
+    const retPct = ((exit - entry) / entry) * 100;
+    const maxDrawdownPct = ((minLow - entry) / entry) * 100;
+    const maxGainPct = ((maxHigh - entry) / entry) * 100;
+
+    events.push({
+      time: candles[i].time,
+      score: ctx.score,
+      entry,
+      exit,
+      retPct: Number(retPct.toFixed(2)),
+      maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
+      maxGainPct: Number(maxGainPct.toFixed(2)),
+    });
+    lastTriggerIdx = i;
+  }
+
+  const total = events.length;
+  const wins = events.filter((e) => e.retPct > 0).length;
+  const avgRetPct = total ? events.reduce((s, e) => s + e.retPct, 0) / total : null;
+  const avgDdPct = total ? events.reduce((s, e) => s + e.maxDrawdownPct, 0) / total : null;
+  const avgGainPct = total ? events.reduce((s, e) => s + e.maxGainPct, 0) / total : null;
+
+  return {
+    symbol,
+    interval,
+    available: true,
+    candlesTested: candles.length,
+    horizonBars,
+    minScore,
+    totalEvents: total,
+    wins,
+    winRatePct: total ? Math.round((wins / total) * 100) : null,
+    avgRetPct: avgRetPct !== null ? Number(avgRetPct.toFixed(2)) : null,
+    avgDrawdownPct: avgDdPct !== null ? Number(avgDdPct.toFixed(2)) : null,
+    avgMaxGainPct: avgGainPct !== null ? Number(avgGainPct.toFixed(2)) : null,
+    recentEvents: events.slice(-6).reverse(),
+  };
+}
+
 module.exports = {
   analyzeEntryContext,
+  runContextBacktest,
   findNearbySupportResistance,
+  inferTrend,
   calcEMA,
   calcRSI,
   calcATR,

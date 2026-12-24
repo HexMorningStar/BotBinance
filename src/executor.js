@@ -211,7 +211,9 @@ async function ejecutarOperacion({
   slTriggerPct,
   slLimitPct,
   limitOffsetPct = 0.05,
+  entryTag = '',
 }) {
+  const cleanTag = String(entryTag || '').replace(/[\r\n,]+/g, ' ').trim().slice(0, 50);
   if (killSwitchActive) {
     throw new Error('Kill Switch ACTIVO: las nuevas compras estan pausadas manualmente.');
   }
@@ -443,7 +445,7 @@ async function ejecutarOperacion({
       cantidad: qtyStr,
       total_usdt: notionalCompra.toFixed(4),
       estado: buyOrder.status || 'NEW',
-      nota: `Orden LIMIT enviada (${entorno}) | cid=${buyClientId}`,
+      nota: `Orden LIMIT enviada (${entorno}) | cid=${buyClientId}${cleanTag ? ` | tag=${cleanTag}` : ''}`,
     });
 
     // --- 6. Monitorear hasta FILLED o timeout ---

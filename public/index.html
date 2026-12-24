@@ -238,6 +238,20 @@
                   </div>
                 </div>
 
+                <div class="field" style="margin-top: 8px;">
+                  <label for="input-entry-tag">
+                    Motivo / etiqueta <span class="muted">(opcional)</span>
+                    <span class="help-icon" data-tip="Guarda por qué entraste en la bitácora (ej. Rebote EMA20, Confluencia 3TF) para aprender qué setups te funcionan mejor.">?</span>
+                  </label>
+                  <input id="input-entry-tag" type="text" maxlength="50" placeholder="Ej. Rebote EMA20, Soporte clave..." />
+                  <div class="quick-chips" style="margin-top: 5px;">
+                    <button type="button" class="chip-btn chip-tag" data-tag="Rebote EMA20">Rebote EMA20</button>
+                    <button type="button" class="chip-btn chip-tag" data-tag="Confluencia 3TF">Confluencia 3TF</button>
+                    <button type="button" class="chip-btn chip-tag" data-tag="Soporte clave">Soporte clave</button>
+                    <button type="button" class="chip-btn chip-tag" data-tag="Ruptura vol.">Ruptura vol.</button>
+                  </div>
+                </div>
+
                 <div class="actions actions-asymmetric">
                   <button id="btn-preview" class="btn btn-outline" type="button" data-tip="Calcula el plan exacto SIN enviar ninguna orden.">Previsualizar</button>
                   <button id="btn-execute" class="btn btn-primary" type="submit" data-tip="En DRY_RUN simula; en REAL pide confirmación antes de enviar.">Ejecutar BTCUSDT · $15</button>
@@ -345,9 +359,16 @@
               <div id="context-card" class="context-card">
                 <div class="ctx-head">
                   <div class="ctx-title">
+                    <div id="ctx-traffic" class="traffic-light" title="Semáforo de entrada (solo referencia visual): Verde = Favorable (≥65 y volatilidad controlada), Amarillo = Neutral (39–64) o Alta volatilidad, Rojo = Extendido / Riesgo (≤38).">
+                      <span class="tl-dot tl-red" id="tl-red" title="Rojo: Extendido o alto riesgo (≤38 pts) — suele convenir esperar retroceso."></span>
+                      <span class="tl-dot tl-yellow" id="tl-yellow" title="Amarillo: Neutral (39–64 pts) o Alta volatilidad (ATR ≥1.2%) — precaución."></span>
+                      <span class="tl-dot tl-green" id="tl-green" title="Verde: Favorable (≥65 pts y ATR normal) — factores alineados, no garantiza ganancia."></span>
+                    </div>
                     <strong>Contexto de entrada</strong>
                     <span id="ctx-badge" class="badge badge-neutral" title="Clasificación orientativa sobre vela cerrada: Favorable ≥65, Neutral 39–64, Extendido/Riesgo ≤38, Alta volatilidad si ATR ≥1.2%.">CALCULANDO...</span>
                     <span id="ctx-score" class="mono muted" style="font-size: 12px;" title="Parte de base 50 y suma/resta factores técnicos medibles sobre velas cerradas. No es probabilidad ni señal automática.">—/100</span>
+                    <span id="ctx-btc-ref" class="badge badge-neutral hidden" title="Referencia de BTCUSDT (15m y 1h) al analizar altcoins: si BTC cae fuerte, suele arrastrar a los demás pares.">BTC: —</span>
+                    <span id="ctx-bnb-warn" class="badge badge-warn hidden" title="Saldo bajo de BNB: tener ≥$1 en BNB baja comisiones a 0.075% y evita sobrantes (dust) en el activo base.">BNB bajo</span>
                   </div>
                   <button id="btn-ctx-refresh" class="btn btn-outline btn-sm" type="button" title="Recalcular contexto histórico">↻</button>
                 </div>
@@ -397,6 +418,35 @@
                   <summary title="Desglose transparente de cada factor que sumó o restó puntos desde la base 50.">Ver por qué (desglose de puntuación)</summary>
                   <div id="ctx-breakdown-list" class="ctx-breakdown-list"></div>
                 </details>
+                <div class="ctx-tools-row">
+                  <details id="ctx-backtest-acc" class="ctx-breakdown">
+                    <summary title="Evalúa en hasta 500 velas cerradas del par qué pasó históricamente cuando el score marcó ≥65 (Favorable).">Backtest rápido (500 velas)</summary>
+                    <div class="ctx-tool-body">
+                      <div class="ctx-bt-bar">
+                        <span class="muted">Simula señales ≥65 pts con horizonte de 16 velas (sin operar real).</span>
+                        <button id="btn-run-backtest" class="btn btn-outline btn-sm" type="button">Ejecutar backtest</button>
+                      </div>
+                      <div id="ctx-bt-result" class="muted" style="font-size: 12px; margin-top: 6px;">Pulsa "Ejecutar backtest" para analizar el historial de este par.</div>
+                    </div>
+                  </details>
+                  <details id="ctx-outcomes-acc" class="ctx-breakdown">
+                    <summary title="Resultado real (+4h y +24h) de las alertas Favorable enviadas por el bot en producción.">Alertas históricas (+4h / +24h)</summary>
+                    <div id="ctx-outcomes-body" class="ctx-tool-body muted" style="font-size: 12px;">Cargando historial de alertas...</div>
+                  </details>
+                  <details id="ctx-learn-acc" class="ctx-breakdown">
+                    <summary title="Guía breve en español para interpretar cada métrica antes de operar cualquier par.">Aprende a leer este par</summary>
+                    <div class="ctx-learn-grid">
+                      <div><b>Rango 50v:</b> dónde está el precio entre el mínimo (0%) y máximo (100%) de las últimas 50 velas. Comprar cerca de 85–100% suele tener más riesgo de retroceso.</div>
+                      <div><b>RSI (14):</b> fuerza del impulso. &lt;35 enfriado (posible rebote, ojo si cae fuerte), 45–62 equilibrado, &gt;70 sobrecompra (riesgo de pausa).</div>
+                      <div><b>EMA 20 / 50:</b> promedios de tendencia. Alcista = precio &gt; EMA20 &gt; EMA50. Comprar muy alejado sobre EMA20 (+2%) suele dar peor entrada.</div>
+                      <div><b>ATR (14)%:</b> cuánto se mueve una vela promedio. Sirve para poner el Stop Loss fuera del ruido normal (ej. 1.8× ATR).</div>
+                      <div><b>Volumen relativo:</b> compara la última vela cerrada contra el promedio de 20. Una subida con volumen &lt;0.7× tiene menos respaldo.</div>
+                      <div><b>Soporte / Resistencia:</b> pisos y techos recientes. Comprar justo debajo de una resistencia deja poco margen de ganancia antes de que frene.</div>
+                      <div><b>Ratio R:R (neto):</b> cuánto ganas si toca TP vs. cuánto pierdes si toca SL (descontando comisiones). Busca idealmente ≥ 1 : 1.5.</div>
+                      <div><b>OCO y Break-even:</b> la OCO protege arriba (TP) y abajo (SL) a la vez. Dos SL seguidos son normales en trading: lo clave es perder poco y aprender del motivo (usa las etiquetas).</div>
+                    </div>
+                  </details>
+                </div>
                 <ul id="ctx-notes" class="ctx-notes"></ul>
                 <p class="ctx-disclaimer">Solo contexto informativo basado en datos históricos. No es una señal ni garantiza ganancias; toda operación conlleva riesgo de pérdida.</p>
               </div>
