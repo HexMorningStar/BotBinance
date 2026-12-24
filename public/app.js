@@ -1546,13 +1546,25 @@
       }
     }
 
-    setTimeout(() => {
-      if (state.tvChart) {
-        const container = $('tv-chart-container');
-        if (container) state.tvChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
-        setIdealChartView();
+    if (state.tvChart) {
+      // Al salir de pantalla completa, resetea el ancho previo para que el grid vuelva a su tamaño normal
+      if (!next) {
+        try {
+          state.tvChart.applyOptions({ width: 100, height: 100 });
+        } catch (_) {}
       }
-    }, 120);
+      const resizeChart = () => {
+        const container = $('tv-chart-container');
+        const wrap = container?.parentElement;
+        if (!container || !wrap || !state.tvChart) return;
+        const w = Math.max(100, Math.floor(wrap.clientWidth));
+        const h = Math.max(200, Math.floor(wrap.clientHeight));
+        state.tvChart.applyOptions({ width: w, height: h });
+        setIdealChartView();
+      };
+      requestAnimationFrame(() => requestAnimationFrame(resizeChart));
+      setTimeout(resizeChart, 220);
+    }
   }
 
   $('btn-chart-fullscreen')?.addEventListener('click', () => toggleChartFullscreen());

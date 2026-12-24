@@ -2602,3 +2602,23 @@ body[data-density="compact"] td {
   color: var(--duck) !important;
   border-color: var(--ink) !important;
 }
+
+/* Fix overflow horizontal al salir de pantalla completa */
+.workspace,
+.content-wrap,
+.main-grid,
+.chart-panel,
+.chart-wrap,
+#tv-chart-container {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+.chart-panel {
+  overflow: hidden;
+}
+
+html,
+body {
+  overflow-x: hidden;
+}
