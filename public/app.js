@@ -1159,8 +1159,9 @@
     saveChartState();
 
     try {
+      const reqLimit = Math.min(3000, Math.max(100, Number(options.limit) || 300));
       const data = await api(
-        `/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(state.chartInterval)}&limit=300`
+        `/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(state.chartInterval)}&limit=${reqLimit}`
       );
       const raw = data.candles || [];
       if (state.candleSeries && state.volumeSeries && raw.length > 0) {
@@ -1625,6 +1626,20 @@
   });
 
   $('btn-chart-refresh').addEventListener('click', loadCandles);
+  $('btn-chart-history')?.addEventListener('click', async () => {
+    const btn = $('btn-chart-history');
+    if (!btn) return;
+    btn.disabled = true;
+    const prev = btn.textContent;
+    btn.textContent = 'Cargando...';
+    try {
+      await loadCandles({ limit: 1500, fit: false });
+      showToast('Historial extendido cargado (hasta 1,500 velas).', 'ok');
+    } finally {
+      btn.textContent = prev;
+      btn.disabled = false;
+    }
+  });
   $('btn-ctx-refresh')?.addEventListener('click', loadEntryContext);
 
   // Quick-chips para motivo / etiqueta de entrada
@@ -1635,45 +1650,76 @@
     });
   });
 
-  // Backtest rápido sobre hasta 500 velas históricas cerradas
+  // Simulador histórico sobre hasta 3,000 velas reales (TP/SL + comisiones + comparativa por score)
   $('btn-run-backtest')?.addEventListener('click', async () => {
     const out = $('ctx-bt-result');
     const btn = $('btn-run-backtest');
     if (!out || !btn) return;
     const symbol = $('input-symbol').value.trim().toUpperCase() || state.chartSymbol || 'BTCUSDT';
     const interval = state.chartInterval || '15m';
+    const candles = Number($('sim-candles')?.value || 1000);
+    const minScore = Number($('sim-min-score')?.value || 65);
+    const horizon = Number($('sim-horizon')?.value || 16);
+    const tpPct = Number($('sim-tp')?.value || $('input-tp')?.value || 2.5);
+    const slPct = Number($('sim-sl')?.value || $('input-sl-trigger')?.value || 1.2);
     btn.disabled = true;
-    out.textContent = `Analizando hasta 500 velas de ${symbol} (${interval})...`;
+    out.textContent = `Descargando y simulando hasta ${candles.toLocaleString('es-SV')} velas de ${symbol} (${interval})...`;
     try {
       const bt = await api(
-        `/api/context-backtest?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&horizon=16&minScore=65`
+        `/api/context-backtest?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&candles=${candles}&horizon=${horizon}&minScore=${minScore}&tpPct=${tpPct}&slPct=${slPct}`
       );
       if (!bt || !bt.available) {
-        out.textContent = (bt && bt.message) || 'No hay suficientes velas para backtest.';
+        out.textContent = (bt && bt.message) || 'No hay suficientes velas para simular.';
         return;
       }
       if (bt.totalEvents === 0) {
-        out.textContent = `En ${bt.candlesTested} velas no hubo eventos con score ≥${bt.minScore} (volatilidad controlada).`;
+        out.textContent = `En ${bt.candlesTested} velas no hubo entradas con score ≥${bt.minScore} (volatilidad controlada). Prueba bajar el score mínimo o subir velas.`;
         return;
       }
-      const rowsHtml = (bt.recentEvents || [])
-        .map(
-          (e) =>
-            `<span class="mono" style="margin-right:10px;">${escapeHtml(String(e.score))}pts → <b class="${e.retPct >= 0 ? 'text-green' : 'text-red'}">${e.retPct >= 0 ? '+' : ''}${e.retPct}%</b> <span class="muted">(DD ${e.maxDrawdownPct}%)</span></span>`
-        )
+
+      const fmtDate = (iso) => (iso ? iso.slice(0, 10) : '—');
+      const bucketRows = ['50-64', '65-74', '75+']
+        .map((k) => {
+          const b = bt.buckets && bt.buckets[k];
+          if (!b || !b.total) {
+            return `<tr><td class="mono"><b>${k}</b></td><td class="muted" colspan="5">Sin muestras</td></tr>`;
+          }
+          return `<tr>
+            <td class="mono"><b>${k}</b></td>
+            <td class="mono">${b.total}</td>
+            <td class="mono">${b.tpHits} / ${b.slHits} / ${b.timeHits}</td>
+            <td class="mono ${b.winRatePct >= 50 ? 'text-green' : 'text-red'}">${b.winRatePct}%</td>
+            <td class="mono ${b.avgRetPct >= 0 ? 'text-green' : 'text-red'}">${b.avgRetPct >= 0 ? '+' : ''}${b.avgRetPct}%</td>
+            <td class="mono">${b.profitFactor !== null ? b.profitFactor : '—'}</td>
+          </tr>`;
+        })
         .join('');
+
+      const recentHtml = (bt.recentEvents || [])
+        .map((e) => {
+          const cls = e.outcome === 'TP' ? 'sim-pill-tp' : e.outcome === 'SL' ? 'sim-pill-sl' : 'sim-pill-time';
+          return `<span class="mono" style="margin-right:10px; display:inline-block; margin-top:3px;">${e.score}pts <span class="sim-pill ${cls}">${e.outcome}</span> <b class="${e.retPct >= 0 ? 'text-green' : 'text-red'}">${e.retPct >= 0 ? '+' : ''}${e.retPct}%</b> <span class="muted">(${e.barsHeld}v)</span></span>`;
+        })
+        .join('');
+
       out.innerHTML =
         `<div class="ctx-bt-kpis">
-          <div class="ctx-bt-kpi"><span>Eventos (≥${bt.minScore})</span><b class="mono">${bt.totalEvents}</b></div>
-          <div class="ctx-bt-kpi"><span>% Positivos</span><b class="mono ${bt.winRatePct >= 50 ? 'text-green' : 'text-red'}">${bt.winRatePct}% (${bt.wins}/${bt.totalEvents})</b></div>
-          <div class="ctx-bt-kpi"><span>Retorno medio</span><b class="mono ${bt.avgRetPct >= 0 ? 'text-green' : 'text-red'}">${bt.avgRetPct >= 0 ? '+' : ''}${bt.avgRetPct}%</b></div>
+          <div class="ctx-bt-kpi"><span>Simuladas (≥${bt.minScore})</span><b class="mono">${bt.totalEvents}</b></div>
+          <div class="ctx-bt-kpi"><span>TP / SL / Tiempo</span><b class="mono">${bt.tpHits} / ${bt.slHits} / ${bt.timeHits}</b></div>
+          <div class="ctx-bt-kpi"><span>Win Rate neto</span><b class="mono ${bt.winRatePct >= 50 ? 'text-green' : 'text-red'}">${bt.winRatePct}%</b></div>
+          <div class="ctx-bt-kpi"><span>Expectativa neta</span><b class="mono ${bt.avgRetPct >= 0 ? 'text-green' : 'text-red'}">${bt.avgRetPct >= 0 ? '+' : ''}${bt.avgRetPct}%</b></div>
+          <div class="ctx-bt-kpi"><span>Profit Factor</span><b class="mono">${bt.profitFactor !== null ? bt.profitFactor : '—'}</b></div>
           <div class="ctx-bt-kpi"><span>Caída máx. media</span><b class="mono text-red">${bt.avgDrawdownPct}%</b></div>
-          <div class="ctx-bt-kpi"><span>Alcance máx. medio</span><b class="mono text-green">+${bt.avgMaxGainPct}%</b></div>
         </div>
-        <div style="margin-top:6px; font-size:11px;">Últimos (${bt.horizonBars} velas horizonte): ${rowsHtml}</div>
-        <div class="muted" style="margin-top:4px; font-size:11px;">${bt.candlesTested} velas evaluadas · Resultado pasado NO garantiza rendimiento futuro.</div>`;
+        <div style="margin-top:6px; font-size:11px;" class="muted">Comparativa por rango de score (misma regla TP ${bt.tpPct}% / SL ${bt.slPct}% · com. ida/vuelta ${bt.feeRoundTripPct}%):</div>
+        <table class="sim-table">
+          <thead><tr><th>Rango score</th><th>N</th><th>TP/SL/T</th><th>Win %</th><th>Prom. neto</th><th>PF</th></tr></thead>
+          <tbody>${bucketRows}</tbody>
+        </table>
+        <div style="margin-top:6px; font-size:11px;">Últimas simuladas (${bt.horizonBars}v máx.): ${recentHtml}</div>
+        <div class="muted" style="margin-top:5px; font-size:11px;">Rango analizado: ${fmtDate(bt.rangeStart)} → ${fmtDate(bt.rangeEnd)} (${bt.candlesTested} velas). Regla conservadora: si TP y SL tocan en la misma vela, cuenta SL. <b>Simulación histórica — no garantiza resultados futuros.</b></div>`;
     } catch (err) {
-      out.textContent = `Error en backtest: ${err.message}`;
+      out.textContent = `Error en simulador: ${err.message}`;
     } finally {
       btn.disabled = false;
     }

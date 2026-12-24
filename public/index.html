@@ -331,6 +331,7 @@
                   </div>
                   <button id="btn-toggle-ema" class="btn btn-outline btn-sm ema-on" type="button" title="Mostrar u ocultar medias EMA 20 y EMA 50 como referencia visual.">EMA</button>
                   <button id="btn-chart-fit" class="btn btn-outline btn-sm" type="button" title="Restablecer vista ideal de velas.">Ajustar</button>
+                  <button id="btn-chart-history" class="btn btn-outline btn-sm" type="button" title="Carga hasta 1,500 velas históricas anteriores desde Binance para hacer scroll hacia atrás.">+ Historial</button>
                   <button id="btn-chart-refresh" class="btn btn-outline btn-sm" type="button" title="Recargar histórico y reconectar stream LIVE.">↻</button>
                   <button id="btn-chart-fullscreen" class="btn btn-outline btn-sm" type="button" title="Abrir gráfico en pantalla completa (modo vigilancia) con los indicadores de tu operación activa. No detiene alertas ni Telegram.">⛶ Pantalla completa</button>
                   <button id="btn-toggle-ticket" class="btn btn-primary btn-sm" type="button" title="Mostrar u ocultar el formulario de nueva operación.">+ Nueva operación</button>
@@ -420,13 +421,40 @@
                 </details>
                 <div class="ctx-tools-row">
                   <details id="ctx-backtest-acc" class="ctx-breakdown">
-                    <summary title="Evalúa en hasta 500 velas cerradas del par qué pasó históricamente cuando el score marcó ≥65 (Favorable).">Backtest rápido (500 velas)</summary>
+                    <summary title="Simulador histórico (solo lectura, NO es un test ni ejecuta órdenes). Evalúa entradas con TP/SL real y comisiones ida/vuelta en hasta 3,000 velas cerradas de Binance.">Simulador histórico (TP/SL + comisiones)</summary>
                     <div class="ctx-tool-body">
-                      <div class="ctx-bt-bar">
-                        <span class="muted">Simula señales ≥65 pts con horizonte de 16 velas (sin operar real).</span>
-                        <button id="btn-run-backtest" class="btn btn-outline btn-sm" type="button">Ejecutar backtest</button>
+                      <div class="sim-controls">
+                        <label>Velas
+                          <select id="sim-candles">
+                            <option value="500">500</option>
+                            <option value="1000" selected>1,000</option>
+                            <option value="3000">3,000</option>
+                          </select>
+                        </label>
+                        <label>Score mín.
+                          <select id="sim-min-score">
+                            <option value="60">≥60</option>
+                            <option value="65" selected>≥65</option>
+                            <option value="70">≥70</option>
+                            <option value="75">≥75</option>
+                          </select>
+                        </label>
+                        <label>Horizonte
+                          <select id="sim-horizon">
+                            <option value="16" selected>16 velas</option>
+                            <option value="24">24 velas</option>
+                            <option value="48">48 velas</option>
+                          </select>
+                        </label>
+                        <label>TP %
+                          <input id="sim-tp" type="number" step="0.1" min="0.2" value="2.5" />
+                        </label>
+                        <label>SL %
+                          <input id="sim-sl" type="number" step="0.1" min="0.2" value="1.2" />
+                        </label>
+                        <button id="btn-run-backtest" class="btn btn-primary btn-sm" type="button">Simular</button>
                       </div>
-                      <div id="ctx-bt-result" class="muted" style="font-size: 12px; margin-top: 6px;">Pulsa "Ejecutar backtest" para analizar el historial de este par.</div>
+                      <div id="ctx-bt-result" class="muted" style="font-size: 12px; margin-top: 8px;">Pulsa "Simular" para evaluar en datos históricos reales de Binance si el score de favorabilidad funcionó con tu TP/SL (no escribe en bitácora ni ejecuta órdenes).</div>
                     </div>
                   </details>
                   <details id="ctx-outcomes-acc" class="ctx-breakdown">

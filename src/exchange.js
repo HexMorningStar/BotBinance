@@ -341,6 +341,62 @@ async function getKlines(symbol, interval = '15m', limit = 100) {
 }
 
 /**
+ * Obtiene hasta `totalLimit` velas historicas paginando hacia atras con `endTime`
+ * en lotes de hasta 1000 velas desde la API publica /api/v3/klines.
+ * No requiere API key privada ni escribe en la bitacora.
+ */
+async function getKlinesExtended(symbol, interval = '15m', totalLimit = 1000) {
+  const pair = String(symbol || '').trim().toUpperCase();
+  const tf = String(interval || '15m').trim();
+  if (!ALLOWED_INTERVALS.has(tf)) {
+    throw new Error(`Temporalidad invalida: ${tf}.`);
+  }
+  const target = Math.min(5000, Math.max(50, parseInt(totalLimit, 10) || 1000));
+  const map = new Map();
+  let endTime = null;
+  let safety = 0;
+
+  try {
+    while (map.size < target && safety < 6) {
+      safety += 1;
+      const batchLimit = Math.min(1000, target - map.size);
+      const params = { symbol: pair, interval: tf, limit: batchLimit };
+      if (endTime !== null) params.endTime = endTime;
+
+      const { data } = await http.get('/api/v3/klines', { params });
+      if (!Array.isArray(data) || data.length === 0) break;
+
+      let oldest = Infinity;
+      let added = 0;
+      for (const k of data) {
+        const ot = Number(k[0]);
+        if (ot < oldest) oldest = ot;
+        if (!map.has(ot)) {
+          map.set(ot, {
+            openTime: ot,
+            open: Number(k[1]),
+            high: Number(k[2]),
+            low: Number(k[3]),
+            close: Number(k[4]),
+            volume: Number(k[5]),
+            closeTime: Number(k[6]),
+          });
+          added += 1;
+        }
+      }
+      if (added === 0 || !Number.isFinite(oldest) || data.length < batchLimit) break;
+      endTime = oldest - 1;
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => a.openTime - b.openTime)
+      .slice(-target);
+  } catch (err) {
+    throw traducirErrorBinance(err);
+  }
+}
+
+/**
  * Obtiene un resumen del Order Book (/api/v3/depth) para evaluar spread y presion comprador/vendedor.
  */
 async function getOrderBookSnapshot(symbol, limit = 20) {
@@ -569,6 +625,7 @@ module.exports = {
   signedRequest,
   getSymbolFilters,
   getKlines,
+  getKlinesExtended,
   getOrderBookSnapshot,
   getTickerPrice,
   getAccountBalances,

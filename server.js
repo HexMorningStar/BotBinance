@@ -906,31 +906,40 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, ctx);
     }
 
-    // --- Backtest rapido del score de contexto sobre hasta 500 velas historicas ---
+    // --- Simulador historico del score de contexto (paginado hasta 3000 velas, con TP/SL + comisiones) ---
     if (req.method === 'GET' && pathname === '/api/context-backtest') {
       const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
       const interval = (urlObj.searchParams.get('interval') || '15m').trim();
-      const horizonBars = Math.min(48, Math.max(4, parseInt(urlObj.searchParams.get('horizon') || '16', 10)));
+      const candlesLimit = Math.min(3000, Math.max(200, parseInt(urlObj.searchParams.get('candles') || '1000', 10)));
+      const horizonBars = Math.min(72, Math.max(4, parseInt(urlObj.searchParams.get('horizon') || '16', 10)));
       const minScore = Math.min(90, Math.max(50, parseInt(urlObj.searchParams.get('minScore') || '65', 10)));
-      const fresh = await exchange.getKlines(symbol, interval, 500);
-      const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
+      const tpPct = Math.min(20, Math.max(0.2, parseFloat(urlObj.searchParams.get('tpPct') || '2.5')));
+      const slPct = Math.min(15, Math.max(0.2, parseFloat(urlObj.searchParams.get('slPct') || '1.2')));
+      const fresh = await exchange.getKlinesExtended(symbol, interval, candlesLimit);
+      const candles = mergeAndSaveKlines(symbol, interval, fresh, Math.max(1000, candlesLimit));
       const bt = analytics.runContextBacktest({
         symbol,
         interval,
         candles,
         horizonBars,
         minScore,
+        tpPct,
+        slPct,
+        feePct: config.estimatedFeePct,
       });
       return sendJson(res, 200, bt);
     }
 
-    // --- Velas (klines) publicas con persistencia local y relleno automatico ---
+    // --- Velas (klines) publicas con persistencia local y carga extendida bajo demanda ---
     if (req.method === 'GET' && pathname === '/api/klines') {
       const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
       const interval = (urlObj.searchParams.get('interval') || '15m').trim();
-      const limit = parseInt(urlObj.searchParams.get('limit') || '300', 10);
-      const fresh = await exchange.getKlines(symbol, interval, limit);
-      const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
+      const limit = Math.min(3000, Math.max(20, parseInt(urlObj.searchParams.get('limit') || '300', 10)));
+      const fresh =
+        limit > 500
+          ? await exchange.getKlinesExtended(symbol, interval, limit)
+          : await exchange.getKlines(symbol, interval, limit);
+      const candles = mergeAndSaveKlines(symbol, interval, fresh, Math.max(1000, limit));
       return sendJson(res, 200, { symbol, interval, candles, persistedCount: candles.length });
     }
 

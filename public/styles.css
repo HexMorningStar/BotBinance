@@ -2951,3 +2951,68 @@ tbody tr {
     transform: translateX(-50%) translateY(0) !important;
   }
 }
+
+/* Simulador histórico (TP/SL + comisiones + comparativa por score) */
+.sim-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.sim-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.sim-controls select,
+.sim-controls input {
+  height: 30px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+  min-width: 72px;
+}
+
+.sim-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 11px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.sim-table th,
+.sim-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.sim-table tr:last-child td {
+  border-bottom: none;
+}
+
+.sim-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.sim-pill-tp { background: rgba(5, 150, 105, 0.14); color: #047857; }
+.sim-pill-sl { background: rgba(220, 38, 38, 0.14); color: #b91c1c; }
+.sim-pill-time { background: rgba(100, 116, 139, 0.14); color: #334155; }

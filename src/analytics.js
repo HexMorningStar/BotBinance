@@ -464,10 +464,10 @@ function analyzeEntryContext({
 }
 
 /**
- * Backtest rapido del score de contexto sobre velas historicas cerradas.
- * Evalua cuando el score >= minScore y mide el retorno y max drawdown
- * en las siguientes `horizonBars` velas (ej. 16 velas de 15m = 4h).
- * Respeta un cooldown de `horizonBars` velas para evitar contar el mismo evento varias veces.
+ * Simulador historico sobre velas cerradas (SOLO LECTURA — no opera ni toca bitacora).
+ * Evalua entradas simuladas con TP/SL real y comisiones ida/vuelta (conservador: si en
+ * una misma vela tocan TP y SL, cuenta SL primero). Tambien compara el rendimiento por
+ * rango de score (50-64 Neutral, 65-74 Favorable, 75+ Muy favorable).
  */
 function runContextBacktest({
   symbol,
@@ -475,74 +475,157 @@ function runContextBacktest({
   candles,
   horizonBars = 16,
   minScore = 65,
+  tpPct = 2.5,
+  slPct = 1.2,
+  feePct = 0.1,
 }) {
   if (!Array.isArray(candles) || candles.length < 70 + horizonBars) {
     return {
       symbol,
       interval,
       available: false,
-      message: `Se necesitan al menos ${70 + horizonBars} velas para evaluar.`,
+      message: `Se necesitan al menos ${70 + horizonBars} velas para simular.`,
     };
   }
 
-  const events = [];
-  const startIdx = 60;
-  const endIdx = candles.length - horizonBars - 1;
-  let lastTriggerIdx = -horizonBars;
+  const safeTp = Math.max(0.2, Number(tpPct) || 2.5);
+  const safeSl = Math.max(0.2, Number(slPct) || 1.2);
+  const roundTripFeePct = Math.max(0, Number(feePct) || 0) * 2;
+  const stepGap = Math.max(4, Math.floor(horizonBars / 2));
 
-  for (let i = startIdx; i <= endIdx; i += 1) {
-    if (i - lastTriggerIdx < Math.max(4, Math.floor(horizonBars / 2))) continue;
-    const slice = candles.slice(Math.max(0, i - 120), i + 1);
-    const ctx = analyzeEntryContext({ symbol, interval, candles: slice });
-    if (!ctx || !ctx.available) continue;
-    if (ctx.score < minScore || ctx.volatilityLevel === 'Alta') continue;
-
+  const simulateFrom = (i, score) => {
     const entry = candles[i].close;
-    const exitBar = candles[i + horizonBars];
-    const exit = exitBar.close;
+    const tpPrice = entry * (1 + safeTp / 100);
+    const slPrice = entry * (1 - safeSl / 100);
     let minLow = entry;
     let maxHigh = entry;
+    let outcome = 'TIME';
+    let exitPrice = candles[i + horizonBars].close;
+    let barsHeld = horizonBars;
+
     for (let j = i + 1; j <= i + horizonBars; j += 1) {
-      if (candles[j].low < minLow) minLow = candles[j].low;
-      if (candles[j].high > maxHigh) maxHigh = candles[j].high;
+      const b = candles[j];
+      if (b.low < minLow) minLow = b.low;
+      if (b.high > maxHigh) maxHigh = b.high;
+      // Regla conservadora: si ambos tocan en la misma vela, cuenta SL
+      if (b.low <= slPrice) {
+        outcome = 'SL';
+        exitPrice = slPrice;
+        barsHeld = j - i;
+        break;
+      }
+      if (b.high >= tpPrice) {
+        outcome = 'TP';
+        exitPrice = tpPrice;
+        barsHeld = j - i;
+        break;
+      }
     }
 
-    const retPct = ((exit - entry) / entry) * 100;
-    const maxDrawdownPct = ((minLow - entry) / entry) * 100;
-    const maxGainPct = ((maxHigh - entry) / entry) * 100;
-
-    events.push({
-      time: candles[i].time,
-      score: ctx.score,
+    const grossPct = ((exitPrice - entry) / entry) * 100;
+    const netPct = grossPct - roundTripFeePct;
+    return {
+      openTime: candles[i].openTime || candles[i].time || null,
+      score,
       entry,
-      exit,
-      retPct: Number(retPct.toFixed(2)),
-      maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
-      maxGainPct: Number(maxGainPct.toFixed(2)),
-    });
-    lastTriggerIdx = i;
+      exit: Number(exitPrice.toFixed(6)),
+      outcome,
+      barsHeld,
+      retPct: Number(netPct.toFixed(2)),
+      maxDrawdownPct: Number((((minLow - entry) / entry) * 100).toFixed(2)),
+      maxGainPct: Number((((maxHigh - entry) / entry) * 100).toFixed(2)),
+    };
+  };
+
+  const summarize = (list) => {
+    const total = list.length;
+    if (!total) {
+      return {
+        total: 0, tpHits: 0, slHits: 0, timeHits: 0,
+        winRatePct: null, avgRetPct: null, avgDrawdownPct: null,
+        avgMaxGainPct: null, profitFactor: null,
+      };
+    }
+    const wins = list.filter((e) => e.retPct > 0);
+    const losses = list.filter((e) => e.retPct <= 0);
+    const sumWin = wins.reduce((s, e) => s + e.retPct, 0);
+    const sumLoss = Math.abs(losses.reduce((s, e) => s + e.retPct, 0));
+    return {
+      total,
+      tpHits: list.filter((e) => e.outcome === 'TP').length,
+      slHits: list.filter((e) => e.outcome === 'SL').length,
+      timeHits: list.filter((e) => e.outcome === 'TIME').length,
+      wins: wins.length,
+      winRatePct: Math.round((wins.length / total) * 100),
+      avgRetPct: Number((list.reduce((s, e) => s + e.retPct, 0) / total).toFixed(2)),
+      avgDrawdownPct: Number((list.reduce((s, e) => s + e.maxDrawdownPct, 0) / total).toFixed(2)),
+      avgMaxGainPct: Number((list.reduce((s, e) => s + e.maxGainPct, 0) / total).toFixed(2)),
+      profitFactor: sumLoss > 0 ? Number((sumWin / sumLoss).toFixed(2)) : (sumWin > 0 ? 9.99 : null),
+    };
+  };
+
+  const events = [];
+  const allBucketSamples = {
+    '50-64': [],
+    '65-74': [],
+    '75+': [],
+  };
+  let lastTriggerIdx = -horizonBars;
+  const lastBucketIdx = { '50-64': -horizonBars, '65-74': -horizonBars, '75+': -horizonBars };
+
+  const startIdx = 60;
+  const endIdx = candles.length - horizonBars - 1;
+
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    const slice = candles.slice(Math.max(0, i - 120), i + 1);
+    const ctx = analyzeEntryContext({ symbol, interval, candles: slice });
+    if (!ctx || !ctx.available || ctx.volatilityLevel === 'Alta') continue;
+
+    // Registro por rango de score para comparar efectividad real
+    const bKey = ctx.score >= 75 ? '75+' : ctx.score >= 65 ? '65-74' : ctx.score >= 50 ? '50-64' : null;
+    if (bKey && i - lastBucketIdx[bKey] >= stepGap) {
+      allBucketSamples[bKey].push(simulateFrom(i, ctx.score));
+      lastBucketIdx[bKey] = i;
+    }
+
+    if (ctx.score >= minScore && i - lastTriggerIdx >= stepGap) {
+      events.push(simulateFrom(i, ctx.score));
+      lastTriggerIdx = i;
+    }
   }
 
-  const total = events.length;
-  const wins = events.filter((e) => e.retPct > 0).length;
-  const avgRetPct = total ? events.reduce((s, e) => s + e.retPct, 0) / total : null;
-  const avgDdPct = total ? events.reduce((s, e) => s + e.maxDrawdownPct, 0) / total : null;
-  const avgGainPct = total ? events.reduce((s, e) => s + e.maxGainPct, 0) / total : null;
+  const s = summarize(events);
+  const firstTime = candles[0].openTime || null;
+  const lastTime = candles[candles.length - 1].openTime || null;
 
   return {
     symbol,
     interval,
     available: true,
     candlesTested: candles.length,
+    rangeStart: firstTime ? new Date(firstTime).toISOString() : null,
+    rangeEnd: lastTime ? new Date(lastTime).toISOString() : null,
     horizonBars,
     minScore,
-    totalEvents: total,
-    wins,
-    winRatePct: total ? Math.round((wins / total) * 100) : null,
-    avgRetPct: avgRetPct !== null ? Number(avgRetPct.toFixed(2)) : null,
-    avgDrawdownPct: avgDdPct !== null ? Number(avgDdPct.toFixed(2)) : null,
-    avgMaxGainPct: avgGainPct !== null ? Number(avgGainPct.toFixed(2)) : null,
-    recentEvents: events.slice(-6).reverse(),
+    tpPct: safeTp,
+    slPct: safeSl,
+    feeRoundTripPct: Number(roundTripFeePct.toFixed(3)),
+    totalEvents: s.total,
+    wins: s.wins || 0,
+    tpHits: s.tpHits,
+    slHits: s.slHits,
+    timeHits: s.timeHits,
+    winRatePct: s.winRatePct,
+    avgRetPct: s.avgRetPct,
+    avgDrawdownPct: s.avgDrawdownPct,
+    avgMaxGainPct: s.avgMaxGainPct,
+    profitFactor: s.profitFactor,
+    buckets: {
+      '50-64': summarize(allBucketSamples['50-64']),
+      '65-74': summarize(allBucketSamples['65-74']),
+      '75+': summarize(allBucketSamples['75+']),
+    },
+    recentEvents: events.slice(-8).reverse(),
   };
 }
 
