@@ -1,7 +1,7 @@
 /**
  * Formateador de reportes para Telegram con formato HTML, colores semanticos y emojis:
  *  - Estado de posiciones abiertas (entrada, actual, %, PnL neto, TP/SL aprox.)
- *  - Viabilidad / Contexto de entrada de pares vigilados (score, RSI, ATR%, SL sugerido)
+ *  - Viabilidad / Contexto de entrada (vela cerrada, confluencia 3TF, S/R, Order Book, SL sugerido)
  */
 const config = require('./config');
 const exchange = require('./exchange');
@@ -14,6 +14,12 @@ function formatPrice(val) {
   if (val >= 10) return val.toFixed(3);
   if (val >= 1) return val.toFixed(4);
   return val.toFixed(6);
+}
+
+function trendIcon(label) {
+  if (label === 'Alcista') return '📈';
+  if (label === 'Bajista') return '📉';
+  return '➡️';
 }
 
 function buildPositionsText(items) {
@@ -54,47 +60,62 @@ function buildPositionsText(items) {
   return lines.join('\n');
 }
 
+async function analyzeSymbolFull(symbol, interval = '15m') {
+  const pair = String(symbol).trim().toUpperCase();
+  const [candles, htf1, htf2, orderBook] = await Promise.all([
+    exchange.getKlines(pair, interval, 140),
+    exchange.getKlines(pair, '1h', 100).catch(() => null),
+    exchange.getKlines(pair, '4h', 100).catch(() => null),
+    exchange.getOrderBookSnapshot(pair, 20),
+  ]);
+  return analytics.analyzeEntryContext({
+    symbol: pair,
+    interval,
+    candles,
+    htfInterval: '1h',
+    htfCandles: htf1 || candles,
+    htf2Interval: '4h',
+    htf2Candles: htf2 || candles,
+    orderBook,
+  });
+}
+
+function formatContextBlock(ctx) {
+  let toneEmoji = '⚪';
+  if (ctx.statusTone === 'ok') toneEmoji = '🟢';
+  else if (ctx.statusTone === 'warn') toneEmoji = '🟡';
+  else if (ctx.statusTone === 'err') toneEmoji = '🔴';
+
+  const m = ctx.metrics;
+  const srLine =
+    m.support || m.resistance
+      ? `\n   🧱 Sop: <code>${m.support ? `${formatPrice(m.support)} (-${m.supportDistPct}%)` : '—'}</code> · 🚧 Res: <code>${m.resistance ? `${formatPrice(m.resistance)} (+${m.resistanceDistPct}%)` : '—'}</code>`
+      : '';
+  const obLine =
+    m.spreadPct !== null
+      ? `\n   📖 Spread: <code>${m.spreadPct}%</code> · Bids: <code>${m.buyPressurePct}%</code>`
+      : '';
+
+  return (
+    `${toneEmoji} <b>${ctx.symbol}</b> — <b>${notifier.escapeHtml(ctx.statusLabel)}</b> (<code>${ctx.score}/100</code>)\n` +
+    `   RSI: <code>${m.rsi14 ?? '—'}</code> · ATR: <code>${m.atrPct}%</code> · 🧭 <code>${m.confluenceLabel}</code>\n` +
+    `   ${trendIcon(m.curTrend)} ${ctx.interval} · ${trendIcon(m.htfTrend)} 1h · ${trendIcon(m.htf2Trend)} 4h` +
+    srLine +
+    obLine +
+    `\n   💡 SL sug.: <code>${ctx.suggestion.slTriggerPct}% / ${ctx.suggestion.slLimitPct}%</code> (TP ref. <code>${ctx.suggestion.tpPct}%</code>)`
+  );
+}
+
 async function buildViabilityText(symbols = config.telegramWatchSymbols, interval = '15m') {
-  const lines = [`📊 <b>Contexto de entrada (${interval})</b>`];
-
+  const lines = [`📊 <b>Contexto de entrada (${interval} · vela cerrada)</b>`];
   for (const raw of symbols) {
-    const symbol = String(raw).trim().toUpperCase();
     try {
-      const [candles, htfCandles] = await Promise.all([
-        exchange.getKlines(symbol, interval, 120),
-        exchange.getKlines(symbol, '1h', 80).catch(() => null),
-      ]);
-      const ctx = analytics.analyzeEntryContext({
-        symbol,
-        interval,
-        candles,
-        htfInterval: '1h',
-        htfCandles: htfCandles || candles,
-      });
-      if (!ctx.available) continue;
-
-      let toneEmoji = '⚪';
-      if (ctx.statusTone === 'ok') toneEmoji = '🟢';
-      else if (ctx.statusTone === 'warn') toneEmoji = '🟡';
-      else if (ctx.statusTone === 'err') toneEmoji = '🔴';
-
-      const trendEmoji =
-        ctx.metrics.htfTrend === 'Alcista'
-          ? '📈'
-          : ctx.metrics.htfTrend === 'Bajista'
-            ? '📉'
-            : '➡️';
-
-      lines.push(
-        `\n${toneEmoji} <b>${symbol}</b> — <b>${notifier.escapeHtml(ctx.statusLabel)}</b> (<code>${ctx.score}/100</code>)\n` +
-          `   RSI: <code>${ctx.metrics.rsi14 ?? '—'}</code> · ATR: <code>${ctx.metrics.atrPct}%</code> · ${trendEmoji} 1h: <b>${ctx.metrics.htfTrend}</b>\n` +
-          `   💡 SL sug.: <code>${ctx.suggestion.slTriggerPct}% / ${ctx.suggestion.slLimitPct}%</code>`
-      );
+      const ctx = await analyzeSymbolFull(raw, interval);
+      if (ctx.available) lines.push(`\n${formatContextBlock(ctx)}`);
     } catch (_) {
       // omite si un par falla
     }
   }
-
   return lines.join('\n');
 }
 
@@ -106,12 +127,14 @@ async function sendFullReport(trackerItems, reason = 'Reporte periódico') {
     `${posText}\n\n` +
     `━━━━━━━━━━━━━━━━━━\n\n` +
     `${viaText}\n\n` +
-    `ℹ️ <i>Solo informativo · toda entrada tiene riesgo y tú decides.</i>`;
+    `🕯 <i>Evaluado en vela cerrada · solo informativo, tú decides cada entrada.</i>`;
   return notifier.enviarAlerta(`📬 ${reason}`, detail, { rawHtml: true });
 }
 
 module.exports = {
   buildPositionsText,
   buildViabilityText,
+  analyzeSymbolFull,
+  formatContextBlock,
   sendFullReport,
 };

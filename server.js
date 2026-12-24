@@ -18,6 +18,7 @@ const exchange = require('./src/exchange');
 const executor = require('./src/executor');
 const logger = require('./src/logger');
 const analytics = require('./src/analytics');
+const alerts = require('./src/alerts');
 const notifier = require('./src/notifier');
 const telegramReporter = require('./src/telegram-reporter');
 const UserDataStream = require('./src/stream');
@@ -514,6 +515,28 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // --- Alertas personalizadas de precio y evaluacion posterior (+4h / +24h) ---
+    if (req.method === 'GET' && pathname === '/api/alerts') {
+      return sendJson(res, 200, {
+        priceAlerts: alerts.listPriceAlerts(),
+        outcomeStats: alerts.getOutcomeStats(),
+        minScore: config.telegramMinScore,
+        cooldownMin: config.telegramAlertCooldownMin,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/alerts') {
+      const body = await readJsonBody(req);
+      const created = alerts.addPriceAlert(body);
+      return sendJson(res, 200, { ok: true, alert: created });
+    }
+
+    if (req.method === 'DELETE' && pathname === '/api/alerts') {
+      const id = urlObj.searchParams.get('id') || '';
+      const removed = alerts.removePriceAlert(id);
+      return sendJson(res, 200, { ok: removed });
+    }
+
     // --- Telegram: test manual y envio de reporte (posiciones + viabilidad) ---
     if (req.method === 'POST' && pathname === '/api/telegram/test') {
       if (!config.hasTelegram()) {
@@ -773,36 +796,43 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // --- Contexto informativo de entrada (velas historicas + sugerencia SL por ATR) ---
+    // --- Contexto informativo de entrada (vela cerrada, 3TF, S/R, Order Book, SL por ATR) ---
     if (req.method === 'GET' && pathname === '/api/context') {
       const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
       const interval = (urlObj.searchParams.get('interval') || '15m').trim();
       const htfMap = {
-        '1m': '15m',
-        '3m': '15m',
-        '5m': '15m',
-        '15m': '1h',
-        '30m': '1h',
-        '1h': '4h',
-        '2h': '4h',
-        '4h': '1d',
-        '6h': '1d',
-        '12h': '1d',
-        '1d': '1d',
+        '1m': ['15m', '1h'],
+        '3m': ['15m', '1h'],
+        '5m': ['15m', '1h'],
+        '15m': ['1h', '4h'],
+        '30m': ['1h', '4h'],
+        '1h': ['4h', '1d'],
+        '2h': ['4h', '1d'],
+        '4h': ['1d', '1d'],
+        '6h': ['1d', '1d'],
+        '12h': ['1d', '1d'],
+        '1d': ['1d', '1d'],
       };
-      const htfInterval = htfMap[interval] || '1h';
+      const [htfInterval, htf2Interval] = htfMap[interval] || ['1h', '4h'];
 
-      const [fresh, htfFresh] = await Promise.all([
+      const [fresh, htfFresh, htf2Fresh, orderBook] = await Promise.all([
         exchange.getKlines(symbol, interval, 150),
         htfInterval === interval
           ? Promise.resolve(null)
           : exchange.getKlines(symbol, htfInterval, 100).catch(() => null),
+        htf2Interval === htfInterval || htf2Interval === interval
+          ? Promise.resolve(null)
+          : exchange.getKlines(symbol, htf2Interval, 100).catch(() => null),
+        exchange.getOrderBookSnapshot(symbol, 20),
       ]);
 
       const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
       const htfCandles = htfFresh
         ? mergeAndSaveKlines(symbol, htfInterval, htfFresh, 500)
         : candles;
+      const htf2Candles = htf2Fresh
+        ? mergeAndSaveKlines(symbol, htf2Interval, htf2Fresh, 500)
+        : htfCandles;
 
       const ctx = analytics.analyzeEntryContext({
         symbol,
@@ -810,6 +840,9 @@ const server = http.createServer(async (req, res) => {
         candles,
         htfInterval,
         htfCandles,
+        htf2Interval,
+        htf2Candles,
+        orderBook,
       });
       return sendJson(res, 200, ctx);
     }
@@ -1085,32 +1118,103 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-// Monitor periodico para Telegram (aviso Break-even + reporte de viabilidad y posiciones)
-if (config.hasTelegram()) {
-  const CHECK_INTERVAL_MS = 2 * 60 * 1000;
-  setInterval(async () => {
-    try {
-      // 1. Aviso unico cuando una posicion abierta supera su Break-even
-      for (const it of lastTrackerItems) {
-        if (it.kind !== 'POSITION') continue;
-        const key = String(it.orderListId || it.symbol);
-        if (it.stateLabel === 'EN_GANANCIA' && !notifiedBreakEvenIds.has(key)) {
-          notifiedBreakEvenIds.add(key);
-          await notifier.enviarAlerta(
-            `${it.symbol} superó Break-even`,
-            `Actual: ${it.currentPrice} | Entrada: ${it.entryPrice} | BE: ${it.breakEvenPrice}\nYa puedes valorar mover SL a BE desde el Tracker.`
-          );
-        }
-      }
-
-      // 2. Reporte periodico de viabilidad y estado de posiciones
-      const reportEveryMs = config.telegramReportMin * 60 * 1000;
-      if (Date.now() - lastTelegramReportMs >= reportEveryMs) {
-        lastTelegramReportMs = Date.now();
-        await telegramReporter.sendFullReport(lastTrackerItems, 'Reporte periódico');
-      }
-    } catch (_) {
-      // no interrumpir servidor
+// Monitor periodico inteligente (Break-even, alertas de precio, eventos Favorable/Volatilidad con cooldown, outcomes +4h/+24h y reporte)
+const MONITOR_INTERVAL_MS = 2 * 60 * 1000;
+setInterval(async () => {
+  try {
+    // 1. Obtener precios actuales de pares vigilados + pares con alertas de precio
+    const activeAlerts = alerts.listPriceAlerts().filter((a) => a.active);
+    const symbolsToFetch = new Set([
+      ...config.telegramWatchSymbols,
+      ...activeAlerts.map((a) => a.symbol),
+    ]);
+    const priceMap = {};
+    for (const sym of symbolsToFetch) {
+      try {
+        priceMap[sym] = await exchange.getTickerPrice(sym);
+      } catch (_) {}
     }
-  }, CHECK_INTERVAL_MS);
-}
+
+    // 2. Evaluar resultados posteriores (+4h / +24h) de alertas previas
+    alerts.evaluatePendingOutcomes(priceMap);
+
+    // 3. Evaluar alertas personalizadas de precio
+    const triggered = alerts.evaluatePriceAlerts(priceMap);
+    for (const a of triggered) {
+      const dirTxt = a.direction === 'above' ? 'superó' : 'bajó de';
+      broadcastEvent('log', {
+        level: 'ok',
+        message: `Alerta de precio: ${a.symbol} ${dirTxt} ${a.targetPrice} (actual ${a.triggeredPrice})`,
+      });
+      if (config.hasTelegram()) {
+        await notifier.enviarAlerta(
+          `🔔 Alerta de precio: ${a.symbol}`,
+          `${a.symbol} ${dirTxt} tu nivel objetivo.\n🎯 Objetivo: <code>${a.targetPrice}</code>\n⏱ Actual: <code>${a.triggeredPrice}</code>` +
+            (a.note ? `\n📝 ${notifier.escapeHtml(a.note)}` : ''),
+          { rawHtml: true }
+        );
+      }
+    }
+
+    if (!config.hasTelegram()) return;
+
+    // 4. Aviso unico cuando una posicion abierta supera su Break-even
+    for (const it of lastTrackerItems) {
+      if (it.kind !== 'POSITION') continue;
+      const key = String(it.orderListId || it.symbol);
+      if (it.stateLabel === 'EN_GANANCIA' && !notifiedBreakEvenIds.has(key)) {
+        notifiedBreakEvenIds.add(key);
+        await notifier.enviarAlerta(
+          `🟢 ${it.symbol} superó Break-even`,
+          `⏱ Actual: <code>${it.currentPrice}</code>\n🔹 Entrada: <code>${it.entryPrice}</code>\n⚖️ BE: <code>${it.breakEvenPrice}</code>\nYa puedes valorar mover <b>SL a BE</b> desde el Tracker.`,
+          { rawHtml: true }
+        );
+      }
+    }
+
+    // 5. Alertas por EVENTO (solo cuando un par cruza score >= TELEGRAM_MIN_SCORE o Alta volatilidad, con cooldown)
+    for (const sym of config.telegramWatchSymbols) {
+      try {
+        const ctx = await telegramReporter.analyzeSymbolFull(sym, '15m');
+        if (!ctx.available) continue;
+
+        if (ctx.score >= config.telegramMinScore && ctx.statusTone === 'ok') {
+          const cdKey = `fav_${sym}`;
+          if (alerts.canSendEventAlert(cdKey, config.telegramAlertCooldownMin)) {
+            alerts.markEventAlertSent(cdKey);
+            alerts.recordContextAlert({
+              symbol: sym,
+              score: ctx.score,
+              price: ctx.lastPrice,
+              interval: '15m',
+            });
+            await notifier.enviarAlerta(
+              `🟢 Contexto favorable: ${sym} (${ctx.score}/100)`,
+              `${telegramReporter.formatContextBlock(ctx)}\n\n🕯 <i>Evaluado en vela cerrada · solo informativo.</i>`,
+              { rawHtml: true }
+            );
+          }
+        } else if (ctx.statusTone === 'warn') {
+          const cdKey = `vol_${sym}`;
+          if (alerts.canSendEventAlert(cdKey, config.telegramAlertCooldownMin)) {
+            alerts.markEventAlertSent(cdKey);
+            await notifier.enviarAlerta(
+              `🟡 Alta volatilidad: ${sym}`,
+              `${telegramReporter.formatContextBlock(ctx)}\n\n⚠️ <i>Revisa tu Stop Loss antes de operar.</i>`,
+              { rawHtml: true }
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 6. Reporte periodico de viabilidad y estado de posiciones
+    const reportEveryMs = config.telegramReportMin * 60 * 1000;
+    if (Date.now() - lastTelegramReportMs >= reportEveryMs) {
+      lastTelegramReportMs = Date.now();
+      await telegramReporter.sendFullReport(lastTrackerItems, 'Reporte periódico');
+    }
+  } catch (_) {
+    // no interrumpir servidor
+  }
+}, MONITOR_INTERVAL_MS);

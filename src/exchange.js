@@ -341,6 +341,43 @@ async function getKlines(symbol, interval = '15m', limit = 100) {
 }
 
 /**
+ * Obtiene un resumen del Order Book (/api/v3/depth) para evaluar spread y presion comprador/vendedor.
+ */
+async function getOrderBookSnapshot(symbol, limit = 20) {
+  const pair = String(symbol || '').trim().toUpperCase();
+  const safeLimit = [5, 10, 20, 50, 100].includes(Number(limit)) ? Number(limit) : 20;
+  try {
+    const { data } = await http.get('/api/v3/depth', {
+      params: { symbol: pair, limit: safeLimit },
+    });
+    const bids = Array.isArray(data.bids) ? data.bids : [];
+    const asks = Array.isArray(data.asks) ? data.asks : [];
+    if (bids.length === 0 || asks.length === 0) return null;
+
+    const bestBid = Number(bids[0][0]);
+    const bestAsk = Number(asks[0][0]);
+    const mid = (bestBid + bestAsk) / 2;
+    const spreadPct = mid > 0 ? ((bestAsk - bestBid) / mid) * 100 : 0;
+
+    const bidVol = bids.reduce((s, b) => s + Number(b[1] || 0), 0);
+    const askVol = asks.reduce((s, a) => s + Number(a[1] || 0), 0);
+    const totalVol = bidVol + askVol;
+    const buyPressurePct = totalVol > 0 ? (bidVol / totalVol) * 100 : 50;
+
+    return {
+      bestBid,
+      bestAsk,
+      spreadPct: Number(spreadPct.toFixed(4)),
+      buyPressurePct: Number(buyPressurePct.toFixed(1)),
+      bidVol: Number(bidVol.toFixed(4)),
+      askVol: Number(askVol.toFixed(4)),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * Obtiene el precio actual (ultimo trade) de un par.
  * @param {string} symbol
  * @returns {Promise<number>}
@@ -491,6 +528,7 @@ module.exports = {
   signedRequest,
   getSymbolFilters,
   getKlines,
+  getOrderBookSnapshot,
   getTickerPrice,
   getAccountBalances,
   getFreeBalance,

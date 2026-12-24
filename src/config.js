@@ -79,6 +79,8 @@ const config = {
   telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
   telegramChatId: (process.env.TELEGRAM_CHAT_ID || '').trim(),
   telegramReportMin: Math.max(5, parseNumber(process.env.TELEGRAM_REPORT_MIN, 60)),
+  telegramMinScore: Math.min(95, Math.max(50, parseNumber(process.env.TELEGRAM_MIN_SCORE, 70))),
+  telegramAlertCooldownMin: Math.max(15, parseNumber(process.env.TELEGRAM_ALERT_COOLDOWN_MIN, 120)),
   telegramWatchSymbols: (process.env.TELEGRAM_WATCH_SYMBOLS || 'BTCUSDT,ETHUSDT,SOLUSDT')
     .split(',')
     .map((s) => s.trim().toUpperCase())

@@ -2431,3 +2431,58 @@ body[data-density="compact"] td {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Extra contexto 3TF / S/R / Order Book + Alertas de precio */
+.ctx-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+
+.alert-form {
+  display: grid;
+  grid-template-columns: 120px 130px 150px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.pa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pa-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--duck);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.pa-item.pa-done {
+  border-left-color: var(--c-safe);
+  opacity: 0.72;
+}
+
+@media (max-width: 900px) {
+  .alert-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .alert-form button {
+    grid-column: 1 / -1;
+  }
+}

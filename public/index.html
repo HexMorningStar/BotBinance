@@ -357,6 +357,12 @@
                   </div>
                 </div>
 
+                <div id="ctx-extra" class="ctx-extra mono">
+                  <span id="ctx-3tf" title="Confluencia de tendencia en 3 temporalidades (actual, 1h y 4h).">3TF: —</span>
+                  <span id="ctx-sr" title="Soporte y resistencia cercanos detectados por pivotes (swing highs/lows).">S/R: —</span>
+                  <span id="ctx-ob" title="Spread bid/ask y porcentaje de volumen comprador en los primeros 20 niveles del libro.">Libro: —</span>
+                </div>
+
                 <div class="ctx-suggestion">
                   <div class="ctx-sug-copy">
                     <span>SL sugerido por volatilidad: <strong id="ctx-sl-sug" class="mono">—</strong></span>
@@ -420,6 +426,27 @@
             </div>
             <div id="tracker-grid" class="tracker-grid">
               <div class="tracker-empty">No hay operaciones abiertas ni órdenes pendientes en este momento.</div>
+            </div>
+          </div>
+
+          <!-- Alertas personalizadas de precio + evaluacion posterior de alertas favorables -->
+          <div class="panel" style="border-top: 3px solid var(--duck);">
+            <div class="panel-header">
+              <h2>Alertas de precio (Telegram)</h2>
+              <span id="alerts-outcome-summary" class="muted mono" style="font-size: 11px;">Evaluación +4h/+24h: sin datos aún</span>
+            </div>
+            <form id="price-alert-form" class="alert-form">
+              <input id="pa-symbol" type="text" value="BTCUSDT" placeholder="Par (BTCUSDT)" required />
+              <select id="pa-dir">
+                <option value="below">Si baja a ≤</option>
+                <option value="above">Si sube a ≥</option>
+              </select>
+              <input id="pa-price" type="number" step="0.0001" placeholder="Precio objetivo" required />
+              <input id="pa-note" type="text" placeholder="Nota opcional" />
+              <button type="submit" class="btn btn-primary btn-sm">Crear alerta</button>
+            </form>
+            <div id="price-alerts-list" class="pa-list">
+              <div class="empty" style="padding: 12px;">Sin alertas personalizadas activas.</div>
             </div>
           </div>
         </section>

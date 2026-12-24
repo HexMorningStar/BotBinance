@@ -1043,6 +1043,24 @@
 
       const ul = $('ctx-notes');
       ul.innerHTML = (ctx.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join('');
+
+      const t3 = $('ctx-3tf');
+      if (t3) {
+        t3.textContent = `3TF (${m.confluenceLabel}): ${ctx.interval} ${m.curTrend || '—'} · ${ctx.htfInterval} ${m.htfTrend} · ${ctx.htf2Interval || '4h'} ${m.htf2Trend || '—'}`;
+      }
+      const srEl = $('ctx-sr');
+      if (srEl) {
+        const sTxt = m.support ? `${formatPrice(m.support)} (-${m.supportDistPct}%)` : '—';
+        const rTxt = m.resistance ? `${formatPrice(m.resistance)} (+${m.resistanceDistPct}%)` : '—';
+        srEl.textContent = `Sop: ${sTxt} · Res: ${rTxt}`;
+      }
+      const obEl = $('ctx-ob');
+      if (obEl) {
+        obEl.textContent =
+          m.spreadPct !== null && m.spreadPct !== undefined
+            ? `Spread: ${m.spreadPct}% · Bids: ${m.buyPressurePct}%`
+            : 'Libro: N/A';
+      }
     } catch (_) {
       $('ctx-badge').textContent = 'ERROR';
       $('btn-apply-sl').disabled = true;
@@ -1779,6 +1797,74 @@
     b.classList.toggle('active', b.dataset.tf === state.chartInterval);
   });
 
+  async function loadPriceAlerts() {
+    const listEl = $('price-alerts-list');
+    if (!listEl) return;
+    try {
+      const data = await api('/api/alerts');
+      const items = data.priceAlerts || [];
+      const os = data.outcomeStats || {};
+      const sumEl = $('alerts-outcome-summary');
+      if (sumEl) {
+        sumEl.textContent = os.evaluated4h > 0
+          ? `Alertas Fav.: ${os.totalAlerts} · +4h: ${os.winRate4h}% pos. (${os.avg4h >= 0 ? '+' : ''}${os.avg4h}%)` +
+            (os.evaluated24h > 0 ? ` · +24h: ${os.winRate24h}% (${os.avg24h >= 0 ? '+' : ''}${os.avg24h}%)` : '')
+          : `Alertas Fav.: ${os.totalAlerts} (umbral ≥ ${data.minScore}/100 · cooldown ${data.cooldownMin}m)`;
+      }
+
+      if (items.length === 0) {
+        listEl.innerHTML = '<div class="empty" style="padding: 12px;">Sin alertas personalizadas activas.</div>';
+        return;
+      }
+
+      listEl.innerHTML = items
+        .map((a) => `
+          <div class="pa-item ${a.active ? '' : 'pa-done'}">
+            <div>
+              <strong class="mono">${escapeHtml(a.symbol)}</strong>
+              <span>${a.direction === 'above' ? 'si sube a ≥' : 'si baja a ≤'}</span>
+              <b class="mono">${formatPrice(a.targetPrice)}</b>
+              ${a.note ? `<span class="muted">· ${escapeHtml(a.note)}</span>` : ''}
+              ${a.active ? '<span class="status-pill st-info" style="margin-left:6px;">ACTIVA</span>' : '<span class="status-pill st-ok" style="margin-left:6px;">DISPARADA</span>'}
+            </div>
+            <button type="button" class="btn btn-outline btn-sm btn-del-alert" data-id="${escapeHtml(a.id)}">Eliminar</button>
+          </div>`)
+        .join('');
+    } catch (_) {}
+  }
+
+  $('price-alert-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('/api/alerts', {
+        method: 'POST',
+        body: JSON.stringify({
+          symbol: $('pa-symbol').value.trim().toUpperCase(),
+          direction: $('pa-dir').value,
+          targetPrice: Number($('pa-price').value),
+          note: $('pa-note').value.trim(),
+        }),
+      });
+      $('pa-price').value = '';
+      $('pa-note').value = '';
+      showToast('Alerta de precio creada.', 'ok');
+      await loadPriceAlerts();
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
+  $('price-alerts-list')?.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.btn-del-alert');
+    if (!btn) return;
+    try {
+      await api(`/api/alerts?id=${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+      await loadPriceAlerts();
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
   // Inicializar
   updateDynamicCta();
   document.body.classList.add('is-loading');
@@ -1787,5 +1873,6 @@
     document.body.classList.remove('is-loading');
     loadCandles();
     startTrackerPolling();
+    loadPriceAlerts();
   });
 })();
