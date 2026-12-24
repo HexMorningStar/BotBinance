@@ -98,6 +98,9 @@ async function computePerformanceReport() {
   const csvRows = logger.leerUltimasFilas(1000);
   const symbolSet = new Set(config.telegramWatchSymbols);
   for (const r of csvRows) {
+    const st = String(r.estado || '').toUpperCase();
+    const nota = String(r.nota || '').toUpperCase();
+    if (st === 'SIMULACION' || nota.includes('DRY_RUN') || nota.includes('(TESTNET)')) continue;
     if (r.par && /^[A-Z0-9]{5,20}$/.test(String(r.par).trim().toUpperCase())) {
       symbolSet.add(String(r.par).trim().toUpperCase());
     }

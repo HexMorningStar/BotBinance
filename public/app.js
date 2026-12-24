@@ -303,20 +303,31 @@
       .join('');
   }
 
+  function isSimulatedRow(r) {
+    if (!r) return true;
+    const st = String(r.estado || '').toUpperCase();
+    const id = String(r.order_id || '').toUpperCase();
+    const nota = String(r.nota || '').toUpperCase();
+    return st === 'SIMULACION' || id.startsWith('SIM-') || nota.includes('DRY_RUN') || nota.includes('(TESTNET)');
+  }
+
   function renderBitacora() {
     const tbody = $('tbody-bitacora');
-    $('kpi-logs').textContent = String(state.bitacora.length);
+    const realRows = state.bitacora.filter((r) => !isSimulatedRow(r));
+    $('kpi-logs').textContent = String(realRows.length);
 
     if (state.status && state.status.summary && $('bt-summary-pills')) {
       const sm = state.status.summary;
       $('bt-summary-pills').textContent =
-        `Sim: ${sm.simulaciones} · Compras: ${sm.comprasReales} · OCO: ${sm.ventasOco} · Err: ${sm.errores}`;
+        `Reales: ${sm.totalReales ?? realRows.length} · Compras: ${sm.comprasReales} · OCO: ${sm.ventasOco} · Err: ${sm.errores}`;
     }
 
     const pairFilter = ($('filter-bt-pair')?.value || '').trim().toUpperCase();
     const statusFilter = ($('filter-bt-status')?.value || '').trim().toUpperCase();
 
     const filtered = state.bitacora.filter((r) => {
+      // Por defecto oculta simulaciones/Testnet; solo se muestran si se filtra explicitamente SIMULACION
+      if (statusFilter !== 'SIMULACION' && isSimulatedRow(r)) return false;
       if (pairFilter && !String(r.par || '').toUpperCase().includes(pairFilter)) return false;
       if (statusFilter && String(r.estado || '').toUpperCase() !== statusFilter) return false;
       return true;

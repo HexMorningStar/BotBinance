@@ -200,9 +200,17 @@ function leerUltimasFilas(limit = 10) {
   });
 }
 
+function isSimulatedRow(r) {
+  if (!r) return true;
+  const st = String(r.estado || '').toUpperCase();
+  const id = String(r.order_id || '').toUpperCase();
+  const nota = String(r.nota || '').toUpperCase();
+  return st === 'SIMULACION' || id.startsWith('SIM-') || nota.includes('DRY_RUN') || nota.includes('(TESTNET)');
+}
+
 /**
  * Suma el total en USDT de compras reales ejecutadas hoy (segun fecha ISO UTC YYYY-MM-DD).
- * Excluye simulaciones, errores y ordenes canceladas/rechazadas.
+ * Excluye simulaciones, Testnet, errores y ordenes canceladas/rechazadas.
  * @returns {number}
  */
 function getDailyExecutedUsdt() {
@@ -213,6 +221,7 @@ function getDailyExecutedUsdt() {
   let total = 0;
   for (const r of rows) {
     if (!r.fecha || !r.fecha.startsWith(today)) continue;
+    if (isSimulatedRow(r)) continue;
     if (String(r.lado).toUpperCase() !== 'BUY') continue;
     if (ignoredStates.has(String(r.estado).toUpperCase())) continue;
     if (String(r.nota || '').includes('WS executionReport')) continue;
@@ -223,26 +232,32 @@ function getDailyExecutedUsdt() {
 }
 
 /**
- * Devuelve un resumen operativo basico leyendo bitacora.csv.
+ * Devuelve un resumen operativo SOLO de operaciones reales (excluyendo simulaciones/Testnet).
  */
 function getSummary() {
   const rows = leerUltimasFilas(2000);
   let simulaciones = 0;
+  let totalReales = 0;
   let comprasReales = 0;
   let ventasOco = 0;
   let errores = 0;
 
   for (const r of rows) {
+    if (isSimulatedRow(r)) {
+      simulaciones += 1;
+      continue;
+    }
+    totalReales += 1;
     const st = String(r.estado || '').toUpperCase();
     const lado = String(r.lado || '').toUpperCase();
-    if (st === 'SIMULACION') simulaciones += 1;
-    else if (st === 'ERROR' || st === 'REJECTED') errores += 1;
+    if (st === 'ERROR' || st === 'REJECTED') errores += 1;
     else if (lado === 'BUY' && (st === 'FILLED' || st === 'PARTIALLY_FILLED')) comprasReales += 1;
     else if (lado === 'SELL' && String(r.tipo || '').includes('OCO')) ventasOco += 1;
   }
 
   return {
-    totalRegistros: rows.length,
+    totalRegistros: totalReales,
+    totalReales,
     simulaciones,
     comprasReales,
     ventasOco,
