@@ -18,6 +18,8 @@ const exchange = require('./src/exchange');
 const executor = require('./src/executor');
 const logger = require('./src/logger');
 const analytics = require('./src/analytics');
+const notifier = require('./src/notifier');
+const telegramReporter = require('./src/telegram-reporter');
 const UserDataStream = require('./src/stream');
 
 auth.validateStartupConfig();
@@ -73,6 +75,9 @@ function mergeAndSaveKlines(symbol, interval, freshCandles, maxCandles = 1000) {
 
 const stream = new UserDataStream();
 let pendingTotpSetup = null;
+let lastTrackerItems = [];
+let lastTelegramReportMs = 0;
+const notifiedBreakEvenIds = new Set();
 
 /**
  * Actualiza (o agrega) una clave en config.env manteniendo permisos estrictos (0600).
@@ -509,6 +514,29 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // --- Telegram: test manual y envio de reporte (posiciones + viabilidad) ---
+    if (req.method === 'POST' && pathname === '/api/telegram/test') {
+      if (!config.hasTelegram()) {
+        return sendJson(res, 400, { error: 'Configura TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID en config.env.' });
+      }
+      const ok = await notifier.enviarAlerta(
+        'Prueba de conexión OK',
+        'El bot de Binance Spot está conectado correctamente a Telegram.'
+      );
+      if (!ok) return sendJson(res, 400, { error: 'No se pudo enviar el mensaje. Verifica token y Chat ID (y pulsa Start en tu bot).' });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/telegram/report') {
+      if (!config.hasTelegram()) {
+        return sendJson(res, 400, { error: 'Configura TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID en config.env.' });
+      }
+      const ok = await telegramReporter.sendFullReport(lastTrackerItems, 'Reporte manual solicitado');
+      if (!ok) return sendJson(res, 400, { error: 'No se pudo enviar el reporte a Telegram.' });
+      lastTelegramReportMs = Date.now();
+      return sendJson(res, 200, { ok: true });
+    }
+
     // --- Tracker en vivo de operaciones abiertas / posiciones activas ---
     if (req.method === 'GET' && pathname === '/api/tracker') {
       if (!config.hasCredentials()) {
@@ -737,6 +765,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      lastTrackerItems = items;
       return sendJson(res, 200, {
         hasCredentials: true,
         items,
@@ -1055,3 +1084,33 @@ async function shutdown(signal) {
 
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+// Monitor periodico para Telegram (aviso Break-even + reporte de viabilidad y posiciones)
+if (config.hasTelegram()) {
+  const CHECK_INTERVAL_MS = 2 * 60 * 1000;
+  setInterval(async () => {
+    try {
+      // 1. Aviso unico cuando una posicion abierta supera su Break-even
+      for (const it of lastTrackerItems) {
+        if (it.kind !== 'POSITION') continue;
+        const key = String(it.orderListId || it.symbol);
+        if (it.stateLabel === 'EN_GANANCIA' && !notifiedBreakEvenIds.has(key)) {
+          notifiedBreakEvenIds.add(key);
+          await notifier.enviarAlerta(
+            `${it.symbol} superó Break-even`,
+            `Actual: ${it.currentPrice} | Entrada: ${it.entryPrice} | BE: ${it.breakEvenPrice}\nYa puedes valorar mover SL a BE desde el Tracker.`
+          );
+        }
+      }
+
+      // 2. Reporte periodico de viabilidad y estado de posiciones
+      const reportEveryMs = config.telegramReportMin * 60 * 1000;
+      if (Date.now() - lastTelegramReportMs >= reportEveryMs) {
+        lastTelegramReportMs = Date.now();
+        await telegramReporter.sendFullReport(lastTrackerItems, 'Reporte periódico');
+      }
+    } catch (_) {
+      // no interrumpir servidor
+    }
+  }, CHECK_INTERVAL_MS);
+}

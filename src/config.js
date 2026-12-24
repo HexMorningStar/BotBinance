@@ -78,6 +78,11 @@ const config = {
 
   telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
   telegramChatId: (process.env.TELEGRAM_CHAT_ID || '').trim(),
+  telegramReportMin: Math.max(5, parseNumber(process.env.TELEGRAM_REPORT_MIN, 60)),
+  telegramWatchSymbols: (process.env.TELEGRAM_WATCH_SYMBOLS || 'BTCUSDT,ETHUSDT,SOLUSDT')
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean),
 
   // Red y seguridad de acceso remoto (Docker / DigitalOcean)
   host: (process.env.HOST || '127.0.0.1').trim(),

@@ -1658,6 +1658,18 @@
   });
 
   $('btn-tracker-refresh').addEventListener('click', refreshTracker);
+  $('btn-tg-report')?.addEventListener('click', async () => {
+    const btn = $('btn-tg-report');
+    btn.disabled = true;
+    try {
+      await api('/api/telegram/report', { method: 'POST', body: JSON.stringify({}) });
+      showToast('Reporte enviado a Telegram (posiciones + viabilidad).', 'ok');
+    } catch (err) {
+      showToast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $('btn-tracker-auto').addEventListener('click', () => {
     state.trackerAuto = !state.trackerAuto;
     $('btn-tracker-auto').textContent = state.trackerAuto ? 'Auto 5s: On' : 'Auto 5s: Off';
