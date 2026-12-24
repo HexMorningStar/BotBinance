@@ -2104,3 +2104,78 @@ body[data-density="compact"] td {
 .login-card {
   border-top: 4px solid var(--duck) !important;
 }
+
+/* Fix tooltips en sidebar (evita recorte izquierdo/derecho) + acordeon Controles */
+.sidebar [data-tip]::after {
+  left: 0;
+  right: auto;
+  transform: translateY(4px);
+  max-width: 214px;
+  min-width: 140px;
+}
+
+.sidebar [data-tip]:hover::after,
+.sidebar [data-tip]:focus-visible::after {
+  transform: translateY(0);
+}
+
+.sidebar [data-tip]::before {
+  left: 20px;
+  transform: none;
+}
+
+.side-controls-accordion {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.side-accordion-toggle {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.side-accordion-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.side-accordion-toggle:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+.acc-caret {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  transition: transform 0.18s ease;
+  transform: rotate(-90deg);
+}
+
+.side-controls-accordion[open] .acc-caret {
+  transform: rotate(0deg);
+}
+
+.side-controls-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 2px 4px;
+  animation: fadeSlideIn 0.18s ease-out both;
+}
+
+@media (min-width: 1025px) {
+  .layout-shell.sidebar-collapsed .side-controls-accordion {
+    display: none;
+  }
+}

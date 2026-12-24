@@ -57,16 +57,24 @@
           <span class="side-text">Eventos en vivo</span>
         </button>
 
-        <div class="side-group-label" style="margin-top: 14px;">Controles</div>
-        <button id="btn-kill" class="side-ctrl" type="button" data-tip="Pausa inmediatamente nuevas compras sin cancelar tus órdenes OCO abiertas.">Kill Switch: Off</button>
-        <button id="btn-readonly" class="side-ctrl" type="button" data-tip="Bloquea temporalmente los botones de ejecutar, proteger, cancelar y venta de emergencia.">Solo vista: Off</button>
-        <button id="btn-stream" class="side-ctrl" type="button" data-tip="Conecta el WebSocket User Data Stream para recibir ejecuciones en vivo.">
-          <span class="dot"></span>
-          <span id="btn-stream-label">Stream: Off</span>
-        </button>
-        <button id="btn-sound" class="side-ctrl" type="button" data-tip="Aviso sonoro suave cuando una orden se llena o hay un error crítico.">Sonido: Off</button>
-        <button id="btn-health" class="side-ctrl" type="button" data-tip="Mide latencia, desfase de reloj y validez de tu API Key.">Test conexión</button>
-        <button id="btn-density" class="side-ctrl" type="button" data-tip="Alterna entre tablas cómodas y compactas.">Densidad: Cómoda</button>
+        <details class="side-controls-accordion">
+          <summary class="side-accordion-toggle">
+            <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span class="side-text">Controles</span>
+            <span class="acc-caret">▾</span>
+          </summary>
+          <div class="side-controls-body">
+            <button id="btn-kill" class="side-ctrl" type="button" title="Pausa nuevas compras sin cancelar tus OCO abiertas.">Kill Switch: Off</button>
+            <button id="btn-readonly" class="side-ctrl" type="button" title="Bloquea ejecutar, proteger, cancelar y venta de emergencia.">Solo vista: Off</button>
+            <button id="btn-stream" class="side-ctrl" type="button" title="Conecta el WebSocket User Data Stream en vivo.">
+              <span class="dot"></span>
+              <span id="btn-stream-label">Stream: Off</span>
+            </button>
+            <button id="btn-sound" class="side-ctrl" type="button" title="Aviso sonoro suave en eventos críticos.">Sonido: Off</button>
+            <button id="btn-health" class="side-ctrl" type="button" title="Mide latencia, reloj y validez de tu API Key.">Test conexión</button>
+            <button id="btn-density" class="side-ctrl" type="button" title="Alterna entre tablas cómodas y compactas.">Densidad: Cómoda</button>
+          </div>
+        </details>
       </nav>
 
       <div class="sidebar-footer">
