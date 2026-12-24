@@ -1896,3 +1896,211 @@ tbody tr:hover { background: #f9fafb; }
     display: none;
   }
 }
+
+/* ==========================================================
+   Identidad: Amarillo Patito + Negro sobre blanco limpio
+   + las 10 mejoras visuales
+   ========================================================== */
+:root {
+  --duck: #facc15;        /* Amarillo patito principal */
+  --duck-bright: #ffe033; /* Highlight / hover */
+  --duck-soft: #fef9c3;   /* Fondo suave amarillo */
+  --ink: #0d0d0d;         /* Negro profundo */
+  --ink-2: #1c1c1c;       /* Negro suave hover */
+  --c-brand: #ca8a04;     /* Acento amarillo oscuro accesible en blanco */
+  --c-brand-btn: #facc15;
+}
+
+.brand-mark {
+  background: var(--ink) !important;
+  color: var(--duck) !important;
+  border: 1.5px solid var(--duck);
+}
+
+/* Sidebar activo en Negro + Amarillo Patito */
+.side-link.active {
+  background: var(--ink) !important;
+  color: var(--duck) !important;
+  border-color: var(--ink) !important;
+}
+
+.side-link.active .side-svg {
+  stroke: var(--duck);
+}
+
+.side-link.active .side-pill {
+  background: var(--duck) !important;
+  color: var(--ink) !important;
+  border-color: var(--duck) !important;
+}
+
+.side-svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.side-sync {
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 2px 2px 4px;
+}
+
+.side-collapse-btn {
+  width: 100%;
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.side-collapse-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+  background: var(--duck-soft);
+}
+
+/* Sidebar colapsado en escritorio (modo solo iconos 72px) */
+@media (min-width: 1025px) {
+  .layout-shell.sidebar-collapsed {
+    grid-template-columns: 74px minmax(0, 1fr);
+  }
+  .layout-shell.sidebar-collapsed .brand-copy,
+  .layout-shell.sidebar-collapsed .side-text,
+  .layout-shell.sidebar-collapsed .side-pill,
+  .layout-shell.sidebar-collapsed .side-group-label,
+  .layout-shell.sidebar-collapsed .side-ctrl,
+  .layout-shell.sidebar-collapsed .side-status-grid,
+  .layout-shell.sidebar-collapsed .side-sync {
+    display: none;
+  }
+  .layout-shell.sidebar-collapsed .sidebar {
+    padding: 14px 10px;
+    align-items: center;
+  }
+  .layout-shell.sidebar-collapsed .side-link {
+    justify-content: center;
+    padding: 10px;
+  }
+  .layout-shell.sidebar-collapsed .side-collapse-btn {
+    font-size: 0;
+    padding: 7px;
+  }
+  .layout-shell.sidebar-collapsed .side-collapse-btn::before {
+    content: "⇄";
+    font-size: 14px;
+  }
+}
+
+/* Boton principal en Amarillo Patito + texto Negro */
+.btn-primary {
+  background: var(--duck) !important;
+  color: var(--ink) !important;
+  border: 1px solid #eab308 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 1px 2px rgba(13, 13, 13, 0.08);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--duck-bright) !important;
+  border-color: var(--ink) !important;
+  transform: translateY(-1px);
+}
+
+.ticket-panel {
+  border-top: 3px solid var(--duck) !important;
+}
+
+.pill {
+  background: var(--ink) !important;
+  color: var(--duck) !important;
+  border-color: var(--ink) !important;
+}
+
+.chip:hover {
+  background: var(--duck-soft) !important;
+  border-color: var(--ink) !important;
+  color: var(--ink) !important;
+}
+
+.tf-btn.active {
+  background: var(--ink) !important;
+  color: var(--duck) !important;
+}
+
+/* Asimetria visual: Previsualizar sutil vs Ejecutar protagonista */
+.actions-asymmetric {
+  grid-template-columns: 0.72fr 1.28fr;
+}
+
+/* Barra de progreso del limite diario */
+.kpi-meter {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin: 2px 0;
+}
+
+.kpi-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--c-safe);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease;
+}
+
+.kpi-meter-fill.warn { background: var(--duck); }
+.kpi-meter-fill.danger { background: var(--c-danger); }
+
+/* Badges de tipo/lado en tablas */
+.side-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  margin-right: 4px;
+}
+
+.side-buy { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+.side-sell { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.side-oco { background: var(--ink); color: var(--duck); border: 1px solid var(--ink); }
+
+/* Skeleton pulse al cargar */
+@keyframes shimmer {
+  0% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+  100% { opacity: 0.45; }
+}
+
+.is-loading .kpi-value {
+  color: transparent !important;
+  background: var(--surface-3);
+  border-radius: 6px;
+  animation: shimmer 1.2s ease-in-out infinite;
+}
+
+/* Densidad compacta en tablas */
+body[data-density="compact"] th,
+body[data-density="compact"] td {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.empty-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-card {
+  border-top: 4px solid var(--duck) !important;
+}

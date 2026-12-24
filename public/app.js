@@ -187,9 +187,18 @@
       : 'Stream: Off';
 
     $('kpi-caps').textContent = `Tope orden: $${s.maxOrderUsdt} · Diario: $${s.maxDailyUsdt}`;
-    $('kpi-daily').textContent = s.summary ? `$${Number(s.summary.dailyUsedUsdt || 0).toFixed(2)}` : '$0.00';
-    $('kpi-daily-hint').textContent = `de $${s.maxDailyUsdt} USDT (${s.dryRun ? 'excl. simulaciones' : 'compras reales'})`;
+    const dailyUsed = s.summary ? Number(s.summary.dailyUsedUsdt || 0) : 0;
+    const dailyPct = s.maxDailyUsdt > 0 ? Math.min(100, (dailyUsed / s.maxDailyUsdt) * 100) : 0;
+    $('kpi-daily').textContent = `$${dailyUsed.toFixed(2)}`;
+    const barEl = $('kpi-daily-bar');
+    if (barEl) {
+      barEl.style.width = `${dailyPct.toFixed(1)}%`;
+      barEl.className = `kpi-meter-fill ${dailyPct >= 85 ? 'danger' : dailyPct >= 55 ? 'warn' : ''}`;
+    }
+    $('kpi-daily-hint').textContent = `${dailyPct.toFixed(0)}% de $${s.maxDailyUsdt} USDT`;
     $('kpi-logfile').textContent = s.logFile || 'bitacora.csv';
+    const syncEl = $('side-sync');
+    if (syncEl) syncEl.textContent = `Sync: ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
 
     const cfgStrip = $('cfg-strip');
     if (cfgStrip) {
@@ -235,6 +244,15 @@
       .join('');
   }
 
+  function sideTypeBadge(side, type) {
+    const s = String(side || '').toUpperCase();
+    const t = String(type || '').toUpperCase();
+    const sCls = s === 'BUY' ? 'side-buy' : s === 'SELL' ? 'side-sell' : '';
+    const isOco = t.includes('OCO');
+    return `<span class="side-tag ${sCls}">${escapeHtml(s || '—')}</span>` +
+      (isOco ? `<span class="side-tag side-oco">${escapeHtml(t)}</span>` : `<span class="muted">${escapeHtml(t)}</span>`);
+  }
+
   function renderOpenOrders() {
     const tbody = $('tbody-orders');
     if (state.openOrders.length === 0) {
@@ -249,7 +267,7 @@
         <tr>
           <td class="mono"><strong>${escapeHtml(o.symbol)}</strong></td>
           <td class="mono muted">${escapeHtml(o.orderId)}</td>
-          <td>${escapeHtml(o.side)} <span class="muted">${escapeHtml(o.type)}</span></td>
+          <td>${sideTypeBadge(o.side, o.type)}</td>
           <td class="mono">${escapeHtml(o.price)}</td>
           <td class="mono">${escapeHtml(o.stopPrice && Number(o.stopPrice) > 0 ? o.stopPrice : '—')}</td>
           <td class="mono">${escapeHtml(o.origQty)}</td>
@@ -295,7 +313,7 @@
           <tr>
             <td class="mono muted">${escapeHtml(shortDate)}</td>
             <td class="mono"><strong>${escapeHtml(r.par)}</strong></td>
-            <td>${escapeHtml(r.lado)} <span class="muted">${escapeHtml(r.tipo)}</span></td>
+            <td>${sideTypeBadge(r.lado, r.tipo)}</td>
             <td class="mono">${escapeHtml(r.precio)}</td>
             <td class="mono">${escapeHtml(r.cantidad)}</td>
             <td class="mono">${escapeHtml(r.total_usdt)}</td>
@@ -375,9 +393,22 @@
     btn.textContent = state.readOnly ? 'Solo vista: ON' : 'Solo vista: Off';
     btn.classList.toggle('btn-readonly-on', state.readOnly);
     $('btn-execute').disabled = state.readOnly;
+    updateDynamicCta();
     renderOpenOrders();
     renderBalances();
     renderTracker();
+  }
+
+  function updateDynamicCta() {
+    const btn = $('btn-execute');
+    if (!btn) return;
+    if (state.readOnly) {
+      btn.textContent = 'Solo vista activo';
+      return;
+    }
+    const sym = ($('input-symbol')?.value || 'BTCUSDT').trim().toUpperCase();
+    const amt = Number($('input-amount')?.value || 0);
+    btn.textContent = amt > 0 ? `Ejecutar ${sym} · $${amt}` : `Ejecutar ${sym}`;
   }
 
   // ==========================================================
@@ -393,7 +424,11 @@
 
     if (items.length === 0) {
       grid.innerHTML =
-        '<div class="tracker-empty">No hay operaciones abiertas ni órdenes pendientes en este momento. Cuando ejecutes una compra LIMIT o una OCO, aparecerá aquí su seguimiento en vivo.</div>';
+        `<div class="tracker-empty empty-cta">
+           <span>No hay operaciones abiertas ni órdenes pendientes en este momento.</span>
+           <button type="button" class="btn btn-primary btn-sm" id="btn-empty-new-op">Crear primera operación</button>
+         </div>`;
+      $('btn-empty-new-op')?.addEventListener('click', () => switchSection('overview'));
       return;
     }
 
@@ -1061,12 +1096,40 @@
     group.querySelectorAll('.chip').forEach((chip) => {
       chip.addEventListener('click', () => {
         $(targetId).value = chip.dataset.value;
+        updateDynamicCta();
         if (targetId === 'input-symbol') {
           state.chartSymbol = chip.dataset.value;
           loadCandles();
         }
       });
     });
+  });
+
+  $('input-symbol')?.addEventListener('input', updateDynamicCta);
+  $('input-amount')?.addEventListener('input', updateDynamicCta);
+
+  // Colapsar menu lateral en escritorio
+  const shellEl = document.querySelector('.layout-shell');
+  if (localStorage.getItem('bot_sidebar_collapsed') === '1') {
+    shellEl?.classList.add('sidebar-collapsed');
+  }
+  $('btn-collapse')?.addEventListener('click', () => {
+    shellEl?.classList.toggle('sidebar-collapsed');
+    localStorage.setItem('bot_sidebar_collapsed', shellEl?.classList.contains('sidebar-collapsed') ? '1' : '0');
+    setTimeout(() => { if (state.tvChart) state.tvChart.timeScale().fitContent(); }, 180);
+  });
+
+  // Selector de densidad (Comoda / Compacta)
+  function applyDensity(d) {
+    document.body.dataset.density = d;
+    const btn = $('btn-density');
+    if (btn) btn.textContent = d === 'compact' ? 'Densidad: Compacta' : 'Densidad: Cómoda';
+  }
+  applyDensity(localStorage.getItem('bot_table_density') || 'comfortable');
+  $('btn-density')?.addEventListener('click', () => {
+    const next = document.body.dataset.density === 'compact' ? 'comfortable' : 'compact';
+    localStorage.setItem('bot_table_density', next);
+    applyDensity(next);
   });
 
   // Temporalidades del grafico
@@ -1560,8 +1623,11 @@
   });
 
   // Inicializar
+  updateDynamicCta();
+  document.body.classList.add('is-loading');
   connectSse();
   refreshAll().finally(() => {
+    document.body.classList.remove('is-loading');
     loadCandles();
     startTrackerPolling();
   });

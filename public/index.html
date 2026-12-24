@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Asistente de Ejecución — Binance Spot</title>
+  <meta name="theme-color" content="#0d0d0d" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -28,30 +31,30 @@
 
       <nav class="side-nav" aria-label="Navegación principal">
         <div class="side-group-label">Panel</div>
-        <button class="side-link active" data-section="overview" type="button">
-          <span class="side-ico">◈</span>
-          <span>Resumen y Operar</span>
+        <button class="side-link active" data-section="overview" type="button" title="Resumen y Operar">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span class="side-text">Resumen y Operar</span>
         </button>
-        <button class="side-link" data-section="tracker" type="button">
-          <span class="side-ico">◎</span>
-          <span>Tracker activo</span>
+        <button class="side-link" data-section="tracker" type="button" title="Tracker activo">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+          <span class="side-text">Tracker activo</span>
           <span id="nav-tracker-count" class="side-pill mono">0</span>
         </button>
-        <button class="side-link" data-section="orders" type="button">
-          <span class="side-ico">≡</span>
-          <span>Órdenes abiertas</span>
+        <button class="side-link" data-section="orders" type="button" title="Órdenes abiertas">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          <span class="side-text">Órdenes abiertas</span>
         </button>
-        <button class="side-link" data-section="balances" type="button">
-          <span class="side-ico">◇</span>
-          <span>Saldos Spot</span>
+        <button class="side-link" data-section="balances" type="button" title="Saldos Spot">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
+          <span class="side-text">Saldos Spot</span>
         </button>
-        <button class="side-link" data-section="bitacora" type="button">
-          <span class="side-ico">▤</span>
-          <span>Bitácora CSV</span>
+        <button class="side-link" data-section="bitacora" type="button" title="Bitácora CSV">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+          <span class="side-text">Bitácora CSV</span>
         </button>
-        <button class="side-link" data-section="events" type="button">
-          <span class="side-ico">⚡</span>
-          <span>Eventos en vivo</span>
+        <button class="side-link" data-section="events" type="button" title="Eventos en vivo">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span class="side-text">Eventos en vivo</span>
         </button>
 
         <div class="side-group-label" style="margin-top: 14px;">Controles</div>
@@ -63,15 +66,18 @@
         </button>
         <button id="btn-sound" class="side-ctrl" type="button" data-tip="Aviso sonoro suave cuando una orden se llena o hay un error crítico.">Sonido: Off</button>
         <button id="btn-health" class="side-ctrl" type="button" data-tip="Mide latencia, desfase de reloj y validez de tu API Key.">Test conexión</button>
+        <button id="btn-density" class="side-ctrl" type="button" data-tip="Alterna entre tablas cómodas y compactas.">Densidad: Cómoda</button>
       </nav>
 
       <div class="sidebar-footer">
+        <div class="side-sync mono" id="side-sync">Sync: —</div>
         <div class="side-status-grid">
           <span id="badge-keys" class="badge badge-neutral" data-tip="Indica si config.env tiene las claves API de Binance.">CLAVES</span>
           <span id="badge-tg" class="badge badge-neutral" data-tip="Alertas por Telegram cuando ocurre una ejecución o error.">TG: OFF</span>
         </div>
         <button id="btn-security" class="side-ctrl hidden" type="button" data-tip="Configura 2FA con código QR y cambia tu contraseña.">Seguridad (2FA / Clave)</button>
         <button id="btn-logout" class="side-ctrl side-ctrl-danger hidden" type="button" data-tip="Cierra tu sesión actual de forma segura.">Cerrar sesión</button>
+        <button id="btn-collapse" class="side-collapse-btn" type="button" title="Contraer / expandir menú">⇄ Contraer menú</button>
       </div>
     </aside>
 
@@ -105,7 +111,8 @@
             </div>
             <div class="kpi-card kpi-warn" data-tip="Suma en USDT de compras reales ejecutadas hoy (UTC) comparada contra MAX_DAILY_USDT.">
               <span class="kpi-label">Usado hoy (UTC) <span class="help-icon">?</span></span>
-              <strong id="kpi-daily" class="kpi-value mono text-amber">—</strong>
+              <strong id="kpi-daily" class="kpi-value mono">—</strong>
+              <div class="kpi-meter"><div id="kpi-daily-bar" class="kpi-meter-fill" style="width:0%"></div></div>
               <span id="kpi-daily-hint" class="kpi-hint">Límite diario</span>
             </div>
             <div class="kpi-card kpi-info" data-tip="Cantidad de órdenes activas ahora mismo en Binance Spot.">
@@ -191,9 +198,9 @@
                   </div>
                 </div>
 
-                <div class="actions">
-                  <button id="btn-preview" class="btn btn-secondary" type="button" data-tip="Calcula el plan exacto SIN enviar ninguna orden.">Previsualizar plan</button>
-                  <button id="btn-execute" class="btn btn-primary" type="submit" data-tip="En DRY_RUN simula; en REAL pide confirmación antes de enviar.">Ejecutar operación</button>
+                <div class="actions actions-asymmetric">
+                  <button id="btn-preview" class="btn btn-outline" type="button" data-tip="Calcula el plan exacto SIN enviar ninguna orden.">Previsualizar</button>
+                  <button id="btn-execute" class="btn btn-primary" type="submit" data-tip="En DRY_RUN simula; en REAL pide confirmación antes de enviar.">Ejecutar BTCUSDT · $15</button>
                 </div>
               </form>
 

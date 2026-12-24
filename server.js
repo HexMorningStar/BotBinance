@@ -390,11 +390,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // Permitir cargar la pagina de login, su JS y CSS sin sesion
+    // Permitir cargar la pagina de login, su JS, CSS, icono y manifiesto PWA sin sesion
     const isPublicAsset =
       pathname === '/login.html' ||
       pathname === '/login.js' ||
       pathname === '/styles.css' ||
+      pathname === '/icon.svg' ||
+      pathname === '/manifest.json' ||
       pathname === '/favicon.ico';
 
     if (config.authEnabled && !isPublicAsset) {

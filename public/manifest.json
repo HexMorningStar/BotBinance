@@ -1,0 +1,17 @@
+{
+  "name": "Asistente Binance Spot",
+  "short_name": "Binance Bot",
+  "description": "Bot asistente de ejecución manual para Binance Spot con OCO y TradingView LIVE.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0d0d0d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
