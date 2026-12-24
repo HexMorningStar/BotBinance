@@ -48,6 +48,7 @@
     trackerAuto: true,
     trackerTimer: null,
     freeUsdt: null,
+    lastContext: null,
     readOnly: false,
     soundEnabled: false,
     lastChartPrice: null,
@@ -976,9 +977,75 @@
       if (!options.skipWs) {
         connectKlineWs();
       }
+      loadEntryContext();
     } catch (err) {
       setLiveBadge('warn', 'ERROR');
       appendFeed('error', `Error cargando velas de ${symbol}: ${err.message}`);
+    }
+  }
+
+  async function loadEntryContext() {
+    const symbol = $('input-symbol').value.trim().toUpperCase() || state.chartSymbol || 'BTCUSDT';
+    const interval = state.chartInterval || '15m';
+    try {
+      const ctx = await api(
+        `/api/context?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}`
+      );
+      if (!ctx || !ctx.available) {
+        $('ctx-badge').textContent = 'SIN DATOS';
+        $('ctx-badge').className = 'badge badge-neutral';
+        $('btn-apply-sl').disabled = true;
+        return;
+      }
+      state.lastContext = ctx;
+
+      const badge = $('ctx-badge');
+      badge.textContent = ctx.statusLabel.toUpperCase();
+      badge.className = `badge ${
+        ctx.statusTone === 'ok'
+          ? 'badge-green'
+          : ctx.statusTone === 'warn'
+            ? 'badge-warn'
+            : ctx.statusTone === 'err'
+              ? 'badge-red'
+              : 'badge-neutral'
+      }`;
+
+      $('ctx-score').textContent = `${ctx.score}/100`;
+      const m = ctx.metrics;
+
+      const rangeEl = $('ctx-range');
+      rangeEl.textContent = `${m.rangePosPct}%`;
+      rangeEl.className = `mono ${m.rangePosPct <= 30 ? 'text-green' : m.rangePosPct >= 80 ? 'text-red' : ''}`;
+
+      const rsiEl = $('ctx-rsi');
+      rsiEl.textContent = m.rsi14 !== null ? String(m.rsi14) : '—';
+      rsiEl.className = `mono ${m.rsi14 !== null && m.rsi14 < 35 ? 'text-green' : m.rsi14 > 70 ? 'text-red' : ''}`;
+
+      const atrEl = $('ctx-atr');
+      atrEl.textContent = `${m.atrPct}%`;
+      atrEl.className = `mono ${m.atrPct >= 1.2 ? 'text-amber' : ''}`;
+
+      const emaEl = $('ctx-ema');
+      emaEl.textContent = m.distEma20Pct !== null ? `${m.distEma20Pct >= 0 ? '+' : ''}${m.distEma20Pct}%` : '—';
+      emaEl.className = `mono ${m.distEma20Pct > 2 ? 'text-red' : m.distEma20Pct < -2.5 ? 'text-amber' : ''}`;
+
+      $('ctx-vol').textContent = `${m.relVol}×`;
+      $('ctx-htf-label').textContent = `Tend. ${ctx.htfInterval}`;
+      const htfEl = $('ctx-htf');
+      htfEl.textContent = m.htfTrend;
+      htfEl.className = `mono ${m.htfTrend === 'Alcista' ? 'text-green' : m.htfTrend === 'Bajista' ? 'text-red' : ''}`;
+
+      const sug = ctx.suggestion;
+      $('ctx-sl-sug').textContent = `${sug.slTriggerPct}% / límite ${sug.slLimitPct}% · TP ref. ${sug.tpPct}%`;
+      $('ctx-sl-note').textContent = sug.note;
+      $('btn-apply-sl').disabled = false;
+
+      const ul = $('ctx-notes');
+      ul.innerHTML = (ctx.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join('');
+    } catch (_) {
+      $('ctx-badge').textContent = 'ERROR';
+      $('btn-apply-sl').disabled = true;
     }
   }
 
@@ -1208,6 +1275,19 @@
   });
 
   $('btn-chart-refresh').addEventListener('click', loadCandles);
+  $('btn-ctx-refresh')?.addEventListener('click', loadEntryContext);
+  $('btn-apply-sl')?.addEventListener('click', () => {
+    const ctx = state.lastContext;
+    if (!ctx || !ctx.suggestion) return;
+    $('input-sl-trigger').value = ctx.suggestion.slTriggerPct;
+    $('input-sl-limit').value = ctx.suggestion.slLimitPct;
+    $('input-tp').value = ctx.suggestion.tpPct;
+    showToast(
+      `SL sugerido aplicado: ${ctx.suggestion.slTriggerPct}% / límite ${ctx.suggestion.slLimitPct}% (TP ref. ${ctx.suggestion.tpPct}%).`,
+      'ok'
+    );
+    handlePreview();
+  });
   $('btn-chart-fit').addEventListener('click', () => {
     if (state.tvChart) state.tvChart.timeScale().fitContent();
   });

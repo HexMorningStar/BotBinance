@@ -318,6 +318,56 @@
                 <span class="legend-item"><i class="swatch sw-red"></i>Stop Loss</span>
                 <span class="muted" style="margin-left: auto;">Solo referencia visual · sin señales automáticas</span>
               </div>
+
+              <!-- Contexto informativo de entrada basado en velas historicas (ATR, RSI, rango, tendencia) -->
+              <div id="context-card" class="context-card">
+                <div class="ctx-head">
+                  <div class="ctx-title">
+                    <strong>Contexto de entrada</strong>
+                    <span id="ctx-badge" class="badge badge-neutral">CALCULANDO...</span>
+                    <span id="ctx-score" class="mono muted" style="font-size: 12px;">—/100</span>
+                  </div>
+                  <button id="btn-ctx-refresh" class="btn btn-outline btn-sm" type="button" title="Recalcular contexto histórico">↻</button>
+                </div>
+
+                <div class="ctx-metrics">
+                  <div class="ctx-cell" title="Posición del precio actual dentro del mínimo y máximo de las últimas 50 velas.">
+                    <span>Rango 50v</span>
+                    <b id="ctx-range" class="mono">—</b>
+                  </div>
+                  <div class="ctx-cell" title="RSI(14): <35 enfriamiento, 35-65 neutral, >70 sobrecompra.">
+                    <span>RSI (14)</span>
+                    <b id="ctx-rsi" class="mono">—</b>
+                  </div>
+                  <div class="ctx-cell" title="ATR(14)%: volatilidad media por vela para dimensionar el Stop Loss.">
+                    <span>ATR (14)</span>
+                    <b id="ctx-atr" class="mono">—</b>
+                  </div>
+                  <div class="ctx-cell" title="Distancia del precio actual a la media exponencial de 20 velas.">
+                    <span>Dist. EMA20</span>
+                    <b id="ctx-ema" class="mono">—</b>
+                  </div>
+                  <div class="ctx-cell" title="Volumen actual comparado contra el promedio de las últimas 20 velas.">
+                    <span>Vol. rel.</span>
+                    <b id="ctx-vol" class="mono">—</b>
+                  </div>
+                  <div class="ctx-cell" title="Tendencia en la temporalidad superior (precio vs EMA20 y EMA50).">
+                    <span id="ctx-htf-label">Tend. 1h</span>
+                    <b id="ctx-htf" class="mono">—</b>
+                  </div>
+                </div>
+
+                <div class="ctx-suggestion">
+                  <div class="ctx-sug-copy">
+                    <span>SL sugerido por volatilidad: <strong id="ctx-sl-sug" class="mono">—</strong></span>
+                    <small id="ctx-sl-note" class="muted">Analizando velas históricas...</small>
+                  </div>
+                  <button id="btn-apply-sl" class="btn btn-primary btn-sm" type="button" disabled title="Rellena los campos SL activador, SL límite y TP referencial en el formulario (NO ejecuta ninguna orden).">Aplicar SL sugerido</button>
+                </div>
+
+                <ul id="ctx-notes" class="ctx-notes"></ul>
+                <p class="ctx-disclaimer">Solo contexto informativo basado en datos históricos. No es una señal ni garantiza ganancias; toda operación conlleva riesgo de pérdida.</p>
+              </div>
             </section>
           </div>
 

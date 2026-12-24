@@ -17,6 +17,7 @@ const auth = require('./src/auth');
 const exchange = require('./src/exchange');
 const executor = require('./src/executor');
 const logger = require('./src/logger');
+const analytics = require('./src/analytics');
 const UserDataStream = require('./src/stream');
 
 auth.validateStartupConfig();
@@ -741,6 +742,47 @@ const server = http.createServer(async (req, res) => {
         items,
         updatedAt: new Date().toISOString(),
       });
+    }
+
+    // --- Contexto informativo de entrada (velas historicas + sugerencia SL por ATR) ---
+    if (req.method === 'GET' && pathname === '/api/context') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const htfMap = {
+        '1m': '15m',
+        '3m': '15m',
+        '5m': '15m',
+        '15m': '1h',
+        '30m': '1h',
+        '1h': '4h',
+        '2h': '4h',
+        '4h': '1d',
+        '6h': '1d',
+        '12h': '1d',
+        '1d': '1d',
+      };
+      const htfInterval = htfMap[interval] || '1h';
+
+      const [fresh, htfFresh] = await Promise.all([
+        exchange.getKlines(symbol, interval, 150),
+        htfInterval === interval
+          ? Promise.resolve(null)
+          : exchange.getKlines(symbol, htfInterval, 100).catch(() => null),
+      ]);
+
+      const candles = mergeAndSaveKlines(symbol, interval, fresh, 1000);
+      const htfCandles = htfFresh
+        ? mergeAndSaveKlines(symbol, htfInterval, htfFresh, 500)
+        : candles;
+
+      const ctx = analytics.analyzeEntryContext({
+        symbol,
+        interval,
+        candles,
+        htfInterval,
+        htfCandles,
+      });
+      return sendJson(res, 200, ctx);
     }
 
     // --- Velas (klines) publicas con persistencia local y relleno automatico ---
