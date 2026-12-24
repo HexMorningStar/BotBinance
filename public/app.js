@@ -47,6 +47,7 @@
     trackerItems: [],
     trackerAuto: true,
     trackerTimer: null,
+    freeUsdt: null,
     readOnly: false,
     soundEnabled: false,
     lastChartPrice: null,
@@ -414,7 +415,46 @@
   // ==========================================================
   // Modulo Tracker en vivo de operaciones abiertas
   // ==========================================================
+  function renderDashboardPnlSummary() {
+    const netEl = $('dash-pnl-net');
+    if (!netEl) return;
+
+    let totalNet = 0;
+    let totalTp = 0;
+    let totalSl = 0;
+    let totalActiveVal = 0;
+    let totalInvested = 0;
+
+    for (const it of state.trackerItems || []) {
+      if (it.kind !== 'POSITION') continue;
+      if (Number.isFinite(it.unrealizedPnlNet)) totalNet += it.unrealizedPnlNet;
+      if (Number.isFinite(it.projectedTpNet)) totalTp += it.projectedTpNet;
+      if (Number.isFinite(it.projectedSlNet)) totalSl += it.projectedSlNet;
+      if (Number.isFinite(it.currentValueUsdt)) totalActiveVal += it.currentValueUsdt;
+      if (Number.isFinite(it.investedUsdt)) totalInvested += it.investedUsdt;
+    }
+
+    netEl.textContent = `${totalNet >= 0 ? '+' : ''}$${totalNet.toFixed(4)}`;
+    netEl.className = `mono pnl-strip-val ${totalNet > 0 ? 'text-green' : totalNet < 0 ? 'text-red' : ''}`;
+
+    $('dash-pnl-tp').textContent = `+$${Math.max(0, totalTp).toFixed(4)}`;
+    $('dash-pnl-sl').textContent = `${totalSl < 0 ? '-' : ''}$${Math.abs(totalSl).toFixed(4)}`;
+    $('dash-active-val').textContent = totalInvested > 0
+      ? `$${totalActiveVal.toFixed(2)} (inv. $${totalInvested.toFixed(2)})`
+      : `$${totalActiveVal.toFixed(2)}`;
+
+    const eqEl = $('dash-total-equity');
+    if (eqEl) {
+      if (state.freeUsdt !== null) {
+        eqEl.textContent = `$${(state.freeUsdt + totalActiveVal).toFixed(2)}`;
+      } else {
+        eqEl.textContent = '—';
+      }
+    }
+  }
+
   function renderTracker() {
+    renderDashboardPnlSummary();
     const grid = $('tracker-grid');
     if (!grid) return;
     const items = state.trackerItems || [];
@@ -532,6 +572,25 @@
               </div>`
             : '';
 
+        const projHtml =
+          it.projectedTpNet !== null || it.projectedSlNet !== null
+            ? `
+              <div class="tr-proj-grid">
+                <div class="tr-proj proj-tp" title="Ganancia neta aproximada si se llena el Take Profit (descontando comisiones).">
+                  <span>Ganancia aprox. TP</span>
+                  <b class="mono text-green">${it.projectedTpNet !== null ? `+${it.projectedTpNet.toFixed(4)} (${it.projectedTpPct !== null ? `+${it.projectedTpPct.toFixed(2)}%` : '—'})` : '—'}</b>
+                </div>
+                <div class="tr-proj proj-sl" title="Pérdida neta aproximada si se llena el Stop Loss límite (descontando comisiones).">
+                  <span>Pérdida aprox. SL</span>
+                  <b class="mono text-red">${it.projectedSlNet !== null ? `${it.projectedSlNet.toFixed(4)} (${it.projectedSlPct !== null ? `${it.projectedSlPct.toFixed(2)}%` : '—'})` : '—'}</b>
+                </div>
+                <div class="tr-proj proj-rr" title="Relación Riesgo/Beneficio neta de esta operación.">
+                  <span>R:R · Valor actual</span>
+                  <b class="mono">${it.riskReward !== null ? `1:${it.riskReward}` : '—'} · $${it.currentValueUsdt !== null ? it.currentValueUsdt.toFixed(2) : '—'}</b>
+                </div>
+              </div>`
+            : '';
+
         const canMoveBe =
           it.hasOco &&
           it.breakEvenPrice &&
@@ -566,6 +625,7 @@
             </div>
 
             ${feeBreakdownHtml}
+            ${projHtml}
             ${barHtml}
 
             <div class="tr-foot">
@@ -600,6 +660,7 @@
       if (it.symbol !== symbol) continue;
       changed = true;
       it.currentPrice = livePrice;
+      it.currentValueUsdt = livePrice * it.quantity;
 
       if (it.kind === 'PENDING_BUY') {
         if (it.entryPrice > 0) {
@@ -933,6 +994,10 @@
       state.balances = account.balances || [];
       state.openOrders = account.openOrders || [];
       state.bitacora = bitacora.rows || [];
+      state.freeUsdt =
+        account.freeUsdt !== null && account.freeUsdt !== undefined
+          ? Number(account.freeUsdt)
+          : null;
 
       renderStatus();
       $('kpi-usdt').textContent =

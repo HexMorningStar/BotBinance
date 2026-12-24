@@ -603,9 +603,21 @@ const server = http.createServer(async (req, res) => {
           let progressPct = null;
           let entryMarkerPct = null;
           let beMarkerPct = null;
+          let projectedTpNet = null;
+          let projectedSlNet = null;
+          let projectedTpPct = null;
+          let projectedSlPct = null;
+          let riskReward = null;
+          let investedUsdt = null;
+          let currentValueUsdt = null;
           let stateLabel = orderListId ? 'PROTEGIDA' : 'SIN_OCO';
 
+          if (currentPrice && currentPrice > 0) {
+            currentValueUsdt = currentPrice * quantity;
+          }
+
           if (entryPrice && entryPrice > 0) {
+            investedUsdt = entryPrice * quantity;
             breakEvenPrice = entryPrice * ((1 + feeRate) / Math.max(0.0001, 1 - feeRate));
             if (currentPrice && currentPrice > 0) {
               diffPct = ((currentPrice - entryPrice) / entryPrice) * 100;
@@ -620,6 +632,27 @@ const server = http.createServer(async (req, res) => {
               } else {
                 stateLabel = 'EN_PERDIDA';
               }
+            }
+
+            if (tpPrice && tpPrice > 0) {
+              const tpGross = (tpPrice - entryPrice) * quantity;
+              const tpFees = (entryPrice + tpPrice) * quantity * feeRate;
+              projectedTpNet = tpGross - tpFees;
+              projectedTpPct = investedUsdt > 0 ? (projectedTpNet / investedUsdt) * 100 : null;
+            }
+            if (slLimitPrice && slLimitPrice > 0) {
+              const slGross = (slLimitPrice - entryPrice) * quantity;
+              const slFees = (entryPrice + slLimitPrice) * quantity * feeRate;
+              projectedSlNet = slGross - slFees;
+              projectedSlPct = investedUsdt > 0 ? (projectedSlNet / investedUsdt) * 100 : null;
+            } else if (slStopPrice && slStopPrice > 0) {
+              const slGross = (slStopPrice - entryPrice) * quantity;
+              const slFees = (entryPrice + slStopPrice) * quantity * feeRate;
+              projectedSlNet = slGross - slFees;
+              projectedSlPct = investedUsdt > 0 ? (projectedSlNet / investedUsdt) * 100 : null;
+            }
+            if (projectedTpNet > 0 && projectedSlNet < 0) {
+              riskReward = Number((projectedTpNet / Math.abs(projectedSlNet)).toFixed(2));
             }
           }
 
@@ -651,6 +684,8 @@ const server = http.createServer(async (req, res) => {
             entrySource,
             entryDate,
             currentPrice,
+            investedUsdt,
+            currentValueUsdt,
             breakEvenPrice,
             feePct: Number(config.estimatedFeePct || 0.1),
             estimatedFeesUsdt,
@@ -660,6 +695,11 @@ const server = http.createServer(async (req, res) => {
             diffPct,
             unrealizedPnlGross,
             unrealizedPnlNet,
+            projectedTpNet,
+            projectedSlNet,
+            projectedTpPct,
+            projectedSlPct,
+            riskReward,
             distanceToTpPct,
             distanceToSlPct,
             distanceToBePct,

@@ -2228,3 +2228,95 @@ body[data-density="compact"] td {
   right: 16px !important;
   transform: none !important;
 }
+
+/* Franja de resumen financiero global (PnL flotante, TP/SL aprox., capital total) */
+.pnl-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--duck);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.pnl-strip-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px;
+  border-right: 1px solid var(--border);
+  cursor: help;
+}
+
+.pnl-strip-item:last-child {
+  border-right: none;
+}
+
+.pnl-strip-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pnl-strip-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* Proyeccion TP / SL / R:R dentro de cada tarjeta del Tracker */
+.tr-proj-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.tr-proj {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.tr-proj.proj-tp { border-left: 2px solid var(--c-safe); }
+.tr-proj.proj-sl { border-left: 2px solid var(--c-danger); }
+.tr-proj.proj-rr { border-left: 2px solid var(--ink); }
+
+.tr-proj span {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.tr-proj b {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+}
+
+@media (max-width: 1100px) {
+  .pnl-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pnl-strip-item {
+    border-right: none;
+    padding: 4px 6px;
+  }
+}
+
+@media (max-width: 600px) {
+  .pnl-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tr-proj-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -135,6 +135,30 @@
             </div>
           </div>
 
+          <!-- Resumen financiero global de operaciones activas (en vivo) -->
+          <div class="pnl-strip" id="pnl-strip">
+            <div class="pnl-strip-item" data-tip="Suma de ganancias o pérdidas netas flotantes de tus posiciones activas (descontando comisiones).">
+              <span class="pnl-strip-label">PnL neto flotante</span>
+              <strong id="dash-pnl-net" class="mono pnl-strip-val">$0.0000</strong>
+            </div>
+            <div class="pnl-strip-item" data-tip="Ganancia neta aproximada si todas tus posiciones activas tocan su Take Profit.">
+              <span class="pnl-strip-label">Ganancia aprox. (TP)</span>
+              <strong id="dash-pnl-tp" class="mono pnl-strip-val text-green">+$0.0000</strong>
+            </div>
+            <div class="pnl-strip-item" data-tip="Pérdida neta aproximada si todas tus posiciones activas tocan su Stop Loss límite.">
+              <span class="pnl-strip-label">Pérdida aprox. (SL)</span>
+              <strong id="dash-pnl-sl" class="mono pnl-strip-val text-red">-$0.0000</strong>
+            </div>
+            <div class="pnl-strip-item" data-tip="Valor actual aproximado de tus posiciones abiertas vs capital invertido.">
+              <span class="pnl-strip-label">En operaciones activas</span>
+              <strong id="dash-active-val" class="mono pnl-strip-val">$0.00</strong>
+            </div>
+            <div class="pnl-strip-item" data-tip="Capital total aproximado en USDT (USDT libre + valor actual de posiciones abiertas).">
+              <span class="pnl-strip-label">Capital total aprox.</span>
+              <strong id="dash-total-equity" class="mono pnl-strip-val">—</strong>
+            </div>
+          </div>
+
           <!-- Grid principal: Ticket + Grafico TradingView LIVE -->
           <div class="main-grid">
             <section class="panel ticket-panel">
