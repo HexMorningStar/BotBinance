@@ -1224,36 +1224,106 @@
               ? 'badge-red'
               : 'badge-neutral'
       }`;
+      const prosList = ctx.pros || [];
+      const consList = ctx.cons || [];
+      const proSum = prosList.reduce((s, f) => s + f.impact, 0);
+      const conSum = consList.reduce((s, f) => s + f.impact, 0);
+      const th = ctx.thresholds || { favorable: 65, risk: 38, highAtrPct: 1.2 };
+      badge.title =
+        `Umbrales: Favorable ≥${th.favorable} · Neutral ${th.risk + 1}–${th.favorable - 1} · Extendido/Riesgo ≤${th.risk} · Alta vol. si ATR ≥${th.highAtrPct}%\n` +
+        `Base ${ctx.baseScore ?? 50} | A favor: +${proSum} (${prosList.length}) | En contra: ${conSum} (${consList.length}) → ${ctx.score}/100`;
 
-      $('ctx-score').textContent = `${ctx.score}/100`;
+      const scoreEl = $('ctx-score');
+      scoreEl.textContent = `${ctx.score}/100`;
+      scoreEl.title = `Base ${ctx.baseScore ?? 50} + (${proSum}) + (${conSum}) = ${ctx.score}/100. Haz clic en "Ver por qué" para ver cada factor.`;
       const m = ctx.metrics;
+
+      const byKey = (k) => (ctx.factors || []).filter((f) => f.key === k);
+      const tipFor = (base, keys) => {
+        const fs = keys.flatMap((k) => byKey(k));
+        if (!fs.length) return base;
+        return `${base}\n` + fs.map((f) => `• ${f.impact > 0 ? `+${f.impact}` : f.impact} pts: ${f.detail}`).join('\n');
+      };
 
       const rangeEl = $('ctx-range');
       rangeEl.textContent = `${m.rangePosPct}%`;
       rangeEl.className = `mono ${m.rangePosPct <= 30 ? 'text-green' : m.rangePosPct >= 80 ? 'text-red' : ''}`;
+      if (rangeEl.parentElement) {
+        rangeEl.parentElement.title = tipFor(
+          'Posición dentro del mínimo y máximo de las últimas 50 velas cerradas (≤30% zona baja +14, ≥80% zona alta -16, >85% con vol. <0.7× -10).',
+          ['range', 'ext_low_vol']
+        );
+      }
 
       const rsiEl = $('ctx-rsi');
       rsiEl.textContent = m.rsi14 !== null ? String(m.rsi14) : '—';
       rsiEl.className = `mono ${m.rsi14 !== null && m.rsi14 < 35 ? 'text-green' : m.rsi14 > 70 ? 'text-red' : ''}`;
+      if (rsiEl.parentElement) {
+        rsiEl.parentElement.title = tipFor(
+          'RSI(14): <35 enfriamiento (+12), 45–62 equilibrado (+6), >70 sobrecompra (-18).',
+          ['rsi']
+        );
+      }
 
       const atrEl = $('ctx-atr');
       atrEl.textContent = `${m.atrPct}%`;
       atrEl.className = `mono ${m.atrPct >= 1.2 ? 'text-amber' : ''}`;
+      if (atrEl.parentElement) {
+        atrEl.parentElement.title = tipFor(
+          'ATR(14)%: volatilidad media por vela cerrada. ≥1.2% marca Alta volatilidad (-8).',
+          ['atr']
+        );
+      }
 
       const emaEl = $('ctx-ema');
       emaEl.textContent = m.distEma20Pct !== null ? `${m.distEma20Pct >= 0 ? '+' : ''}${m.distEma20Pct}%` : '—';
       emaEl.className = `mono ${m.distEma20Pct > 2 ? 'text-red' : m.distEma20Pct < -2.5 ? 'text-amber' : ''}`;
+      if (emaEl.parentElement) {
+        emaEl.parentElement.title = tipFor(
+          'Distancia del precio a la EMA20: cerca (+5), >+2% estirado (-12), <-2.5% muy abajo (-4).',
+          ['ema20']
+        );
+      }
 
-      $('ctx-vol').textContent = `${m.relVol}×`;
+      const volEl = $('ctx-vol');
+      volEl.textContent = `${m.relVol}×`;
+      if (volEl.parentElement) {
+        volEl.parentElement.title = tipFor(
+          'Volumen de la última vela cerrada vs. promedio de las 20 anteriores. Se combina con Rango 50v >85% si es <0.7×.',
+          ['vol', 'ext_low_vol']
+        );
+      }
       $('ctx-htf-label').textContent = `Tend. ${ctx.htfInterval}`;
       const htfEl = $('ctx-htf');
       htfEl.textContent = m.htfTrend;
       htfEl.className = `mono ${m.htfTrend === 'Alcista' ? 'text-green' : m.htfTrend === 'Bajista' ? 'text-red' : ''}`;
+      if (htfEl.parentElement) {
+        htfEl.parentElement.title = tipFor(
+          'Tendencia en temporalidad superior (precio vs EMA20 y EMA50).',
+          ['3tf']
+        );
+      }
 
       const sug = ctx.suggestion;
       $('ctx-sl-sug').textContent = `${sug.slTriggerPct}% / límite ${sug.slLimitPct}% · TP ref. ${sug.tpPct}%`;
       $('ctx-sl-note').textContent = sug.note;
       $('btn-apply-sl').disabled = false;
+
+      const bdList = $('ctx-breakdown-list');
+      if (bdList) {
+        const factors = (ctx.factors || []).filter((f) => f.impact !== 0);
+        const pros = factors.filter((f) => f.impact > 0);
+        const cons = factors.filter((f) => f.impact < 0);
+        const renderItem = (f) =>
+          `<div class="ctx-factor ${f.impact > 0 ? 'ctx-factor-pro' : 'ctx-factor-con'}" title="${escapeHtml(f.detail)}">
+            <span class="ctx-factor-pts mono">${f.impact > 0 ? `+${f.impact}` : f.impact}</span>
+            <span><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(f.detail)}</span>
+          </div>`;
+        bdList.innerHTML =
+          `<div class="ctx-bd-summary mono">Base <strong>${ctx.baseScore ?? 50}</strong> · A favor <strong class="text-green">+${proSum}</strong> · En contra <strong class="text-red">${conSum}</strong> · Total <strong>${ctx.score}/100</strong></div>` +
+          (pros.length ? `<div class="ctx-bd-group"><div class="ctx-bd-title text-green">A favor</div>${pros.map(renderItem).join('')}</div>` : '') +
+          (cons.length ? `<div class="ctx-bd-group"><div class="ctx-bd-title text-red">En contra / Riesgos</div>${cons.map(renderItem).join('')}</div>` : '');
+      }
 
       const ul = $('ctx-notes');
       ul.innerHTML = (ctx.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join('');

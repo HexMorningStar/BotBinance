@@ -2622,3 +2622,73 @@ html,
 body {
   overflow-x: hidden;
 }
+
+/* Desglose transparente de Contexto de entrada */
+.ctx-breakdown {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.ctx-breakdown > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+  user-select: none;
+}
+
+.ctx-breakdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ctx-bd-summary {
+  font-size: 11px;
+  color: var(--muted);
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.ctx-bd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ctx-bd-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.ctx-factor {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  line-height: 1.35;
+}
+
+.ctx-factor-pro {
+  background: rgba(5, 150, 105, 0.08);
+}
+
+.ctx-factor-con {
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.ctx-factor-pts {
+  min-width: 32px;
+  font-weight: 700;
+  text-align: right;
+}
+
+.ctx-factor-pro .ctx-factor-pts { color: #059669; }
+.ctx-factor-con .ctx-factor-pts { color: #dc2626; }

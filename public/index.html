@@ -346,8 +346,8 @@
                 <div class="ctx-head">
                   <div class="ctx-title">
                     <strong>Contexto de entrada</strong>
-                    <span id="ctx-badge" class="badge badge-neutral">CALCULANDO...</span>
-                    <span id="ctx-score" class="mono muted" style="font-size: 12px;">—/100</span>
+                    <span id="ctx-badge" class="badge badge-neutral" title="Clasificación orientativa sobre vela cerrada: Favorable ≥65, Neutral 39–64, Extendido/Riesgo ≤38, Alta volatilidad si ATR ≥1.2%.">CALCULANDO...</span>
+                    <span id="ctx-score" class="mono muted" style="font-size: 12px;" title="Parte de base 50 y suma/resta factores técnicos medibles sobre velas cerradas. No es probabilidad ni señal automática.">—/100</span>
                   </div>
                   <button id="btn-ctx-refresh" class="btn btn-outline btn-sm" type="button" title="Recalcular contexto histórico">↻</button>
                 </div>
@@ -393,6 +393,10 @@
                   <button id="btn-apply-sl" class="btn btn-primary btn-sm" type="button" disabled title="Rellena los campos SL activador, SL límite y TP referencial en el formulario (NO ejecuta ninguna orden).">Aplicar SL sugerido</button>
                 </div>
 
+                <details id="ctx-breakdown" class="ctx-breakdown">
+                  <summary title="Desglose transparente de cada factor que sumó o restó puntos desde la base 50.">Ver por qué (desglose de puntuación)</summary>
+                  <div id="ctx-breakdown-list" class="ctx-breakdown-list"></div>
+                </details>
                 <ul id="ctx-notes" class="ctx-notes"></ul>
                 <p class="ctx-disclaimer">Solo contexto informativo basado en datos históricos. No es una señal ni garantiza ganancias; toda operación conlleva riesgo de pérdida.</p>
               </div>

@@ -196,79 +196,164 @@ function analyzeEntryContext({
       : 'N/A';
 
   // --- Puntuacion orientativa (0-100) y observaciones ---
-  let score = 50;
+  const baseScore = 50;
+  let score = baseScore;
   const notes = [];
+  const factors = [];
+  const addFactor = (key, label, impact, detail) => {
+    score += impact;
+    const kind = impact > 0 ? 'pro' : impact < 0 ? 'con' : 'neutral';
+    factors.push({ key, label, impact, kind, detail });
+    notes.push(detail);
+  };
 
   if (rangePosPct <= 30) {
-    score += 14;
-    notes.push(`Cerca de soporte reciente (${rangePosPct.toFixed(0)}% del rango de ${lookback.length} velas cerradas).`);
+    addFactor(
+      'range',
+      'Rango 50v bajo',
+      14,
+      `Cerca de soporte reciente (${rangePosPct.toFixed(0)}% del rango de ${lookback.length} velas cerradas).`
+    );
   } else if (rangePosPct >= 80) {
-    score -= 16;
-    notes.push(`Cerca del techo reciente (${rangePosPct.toFixed(0)}% del rango): riesgo de comprar extendido.`);
+    addFactor(
+      'range',
+      'Rango 50v alto',
+      -16,
+      `Cerca del techo reciente (${rangePosPct.toFixed(0)}% del rango): riesgo de comprar extendido.`
+    );
   } else {
-    notes.push(`En zona media del rango reciente (${rangePosPct.toFixed(0)}%).`);
+    addFactor(
+      'range',
+      'Rango 50v medio',
+      0,
+      `En zona media del rango reciente (${rangePosPct.toFixed(0)}%).`
+    );
   }
 
   if (rsi14 !== null) {
     if (rsi14 < 35) {
-      score += 12;
-      notes.push(`RSI(14) en enfriamiento (${rsi14.toFixed(1)}). Ojo: en caída fuerte puede seguir bajando.`);
+      addFactor(
+        'rsi',
+        'RSI enfriado',
+        12,
+        `RSI(14) en enfriamiento (${rsi14.toFixed(1)}). Ojo: en caída fuerte puede seguir bajando.`
+      );
     } else if (rsi14 > 70) {
-      score -= 18;
-      notes.push(`RSI(14) en sobrecompra (${rsi14.toFixed(1)}): posible retroceso corto.`);
+      addFactor(
+        'rsi',
+        'RSI sobrecompra',
+        -18,
+        `RSI(14) en sobrecompra (${rsi14.toFixed(1)}): posible retroceso corto.`
+      );
     } else if (rsi14 >= 45 && rsi14 <= 62) {
-      score += 6;
-      notes.push(`RSI(14) equilibrado (${rsi14.toFixed(1)}).`);
+      addFactor(
+        'rsi',
+        'RSI equilibrado',
+        6,
+        `RSI(14) equilibrado (${rsi14.toFixed(1)}).`
+      );
+    } else {
+      factors.push({
+        key: 'rsi',
+        label: 'RSI neutral',
+        impact: 0,
+        kind: 'neutral',
+        detail: `RSI(14) en ${rsi14.toFixed(1)} (sin aporte extra; suma entre 45–62 o <35, resta >70).`,
+      });
     }
   }
 
   if (distEma20Pct !== null) {
     if (distEma20Pct > 2.0) {
-      score -= 12;
-      notes.push(`Estirado +${distEma20Pct.toFixed(2)}% sobre EMA20: un offset LIMIT puede dar mejor entrada.`);
+      addFactor(
+        'ema20',
+        'Estirado sobre EMA20',
+        -12,
+        `Estirado +${distEma20Pct.toFixed(2)}% sobre EMA20: un offset LIMIT puede dar mejor entrada.`
+      );
     } else if (distEma20Pct < -2.5) {
-      score -= 4;
-      notes.push(`Muy por debajo de EMA20 (${distEma20Pct.toFixed(2)}%): confirmar estabilidad.`);
+      addFactor(
+        'ema20',
+        'Bajo EMA20',
+        -4,
+        `Muy por debajo de EMA20 (${distEma20Pct.toFixed(2)}%): confirmar estabilidad.`
+      );
     } else {
-      score += 5;
-      notes.push(`Cerca de EMA20 (${distEma20Pct >= 0 ? '+' : ''}${distEma20Pct.toFixed(2)}%).`);
+      addFactor(
+        'ema20',
+        'Cerca de EMA20',
+        5,
+        `Cerca de EMA20 (${distEma20Pct >= 0 ? '+' : ''}${distEma20Pct.toFixed(2)}%).`
+      );
     }
   }
 
   // Confluencia 3TF
   if (validTfs.length >= 2 && bullishCount === validTfs.length) {
-    score += 16;
-    notes.push(`Confluencia fuerte: ${confluenceLabel} (${tfList.map((t) => `${t.tf}:${t.trend}`).join(' · ')}).`);
+    addFactor(
+      '3tf',
+      'Confluencia 3TF alcista',
+      16,
+      `Confluencia fuerte: ${confluenceLabel} (${tfList.map((t) => `${t.tf}:${t.trend}`).join(' · ')}).`
+    );
   } else if (bullishCount >= 2) {
-    score += 10;
-    notes.push(`Mayoría alcista: ${confluenceLabel} (${htfInterval}:${htf1Trend.label}, ${htf2Interval}:${htf2Trend.label}).`);
+    addFactor(
+      '3tf',
+      'Mayoría alcista 3TF',
+      10,
+      `Mayoría alcista: ${confluenceLabel} (${htfInterval}:${htf1Trend.label}, ${htf2Interval}:${htf2Trend.label}).`
+    );
   } else if (bearishCount >= 2) {
-    score -= 14;
-    notes.push(`Mayoría bajista (${bearishCount}/${validTfs.length}): una compra iría contra tendencia.`);
+    addFactor(
+      '3tf',
+      'Mayoría bajista 3TF',
+      -14,
+      `Mayoría bajista (${bearishCount}/${validTfs.length}): una compra iría contra tendencia.`
+    );
   }
 
   // Soportes/resistencias cercanos
   if (sr.resistanceDistPct !== null && sr.resistanceDistPct < 0.7) {
-    score -= 8;
-    notes.push(`Resistencia muy cerca (+${sr.resistanceDistPct}%): espacio corto antes de techo.`);
+    addFactor(
+      'sr_res',
+      'Resistencia muy cerca',
+      -8,
+      `Resistencia muy cerca (+${sr.resistanceDistPct}%): espacio corto antes de techo.`
+    );
   }
   if (sr.supportDistPct !== null && sr.supportDistPct <= 0.8) {
-    score += 6;
-    notes.push(`Soporte cercano (-${sr.supportDistPct}%).`);
+    addFactor(
+      'sr_sup',
+      'Soporte cercano',
+      6,
+      `Soporte cercano (-${sr.supportDistPct}%).`
+    );
   }
 
   // Order book (spread + presion)
   if (orderBook) {
     if (orderBook.spreadPct > 0.08) {
-      score -= 6;
-      notes.push(`Spread amplio (${orderBook.spreadPct}%): baja liquidez momentánea.`);
+      addFactor(
+        'spread',
+        'Spread amplio',
+        -6,
+        `Spread amplio (${orderBook.spreadPct}%): baja liquidez momentánea.`
+      );
     }
     if (orderBook.buyPressurePct >= 62) {
-      score += 5;
-      notes.push(`Presión compradora en libro (${orderBook.buyPressurePct}% bids).`);
+      addFactor(
+        'orderbook',
+        'Presión compradora',
+        5,
+        `Presión compradora en libro (${orderBook.buyPressurePct}% bids).`
+      );
     } else if (orderBook.buyPressurePct <= 38) {
-      score -= 5;
-      notes.push(`Presión vendedora en libro (${(100 - orderBook.buyPressurePct).toFixed(1)}% asks).`);
+      addFactor(
+        'orderbook',
+        'Presión vendedora',
+        -5,
+        `Presión vendedora en libro (${(100 - orderBook.buyPressurePct).toFixed(1)}% asks).`
+      );
     }
   }
 
@@ -281,21 +366,34 @@ function analyzeEntryContext({
   let volatilityLevel = 'Moderada';
   if (atrPct >= 1.2) {
     volatilityLevel = 'Alta';
-    score -= 8;
-    notes.push(`Volatilidad alta (ATR ${atrPct.toFixed(2)}%): conviene ampliar el Stop Loss.`);
+    addFactor(
+      'atr',
+      'Volatilidad alta',
+      -8,
+      `Volatilidad alta (ATR ${atrPct.toFixed(2)}%): conviene ampliar el Stop Loss.`
+    );
   } else if (atrPct <= 0.35) {
     volatilityLevel = 'Baja';
   }
 
   if (relVol >= 1.6) {
     notes.push(`Volumen activo (${relVol.toFixed(2)}× sobre promedio de 20 velas).`);
+    factors.push({
+      key: 'vol',
+      label: 'Volumen activo',
+      impact: 0,
+      kind: 'neutral',
+      detail: `Volumen activo (${relVol.toFixed(2)}× sobre promedio de 20 velas).`,
+    });
   }
 
   // Advertencia especifica: zona extendida con volumen bajo (posible agotamiento)
   const extendedLowVolWarning = rangePosPct > 85 && relVol < 0.7;
   if (extendedLowVolWarning) {
-    score -= 10;
-    notes.push(
+    addFactor(
+      'ext_low_vol',
+      'Extendido + vol. bajo',
+      -10,
       `⚠️ Zona extendida (${rangePosPct.toFixed(0)}%) con volumen bajo (${relVol.toFixed(2)}×): posible agotamiento o ruptura falsa.`
     );
   }
@@ -323,10 +421,15 @@ function analyzeEntryContext({
     available: true,
     closedCandleUsed: true,
     lastPrice: livePrice,
+    baseScore,
+    thresholds: { favorable: 65, risk: 38, highAtrPct: 1.2 },
     score,
     statusLabel,
     statusTone,
     volatilityLevel,
+    factors,
+    pros: factors.filter((f) => f.impact > 0),
+    cons: factors.filter((f) => f.impact < 0),
     metrics: {
       rangePosPct: Number(rangePosPct.toFixed(1)),
       rangeHigh,
