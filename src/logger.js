@@ -217,6 +217,7 @@ function getDailyExecutedUsdt() {
   const rows = leerUltimasFilas(2000);
   const today = new Date().toISOString().slice(0, 10);
   const ignoredStates = new Set(['SIMULACION', 'ERROR', 'CANCELED', 'REJECTED', 'EXPIRED', 'NEW']);
+  const seenOrderIds = new Set();
 
   let total = 0;
   for (const r of rows) {
@@ -225,6 +226,10 @@ function getDailyExecutedUsdt() {
     if (String(r.lado).toUpperCase() !== 'BUY') continue;
     if (ignoredStates.has(String(r.estado).toUpperCase())) continue;
     if (String(r.nota || '').includes('WS executionReport')) continue;
+    if (String(r.nota || '').includes('Reconciliación REST')) continue;
+    const oid = String(r.order_id || '').trim();
+    if (oid && seenOrderIds.has(oid)) continue;
+    if (oid) seenOrderIds.add(oid);
     const val = Number(r.total_usdt);
     if (Number.isFinite(val) && val > 0) total += val;
   }
