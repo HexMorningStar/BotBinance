@@ -3016,3 +3016,53 @@ tbody tr {
 .sim-pill-tp { background: rgba(5, 150, 105, 0.14); color: #047857; }
 .sim-pill-sl { background: rgba(220, 38, 38, 0.14); color: #b91c1c; }
 .sim-pill-time { background: rgba(100, 116, 139, 0.14); color: #334155; }
+
+/* Informe contable en Rendimiento real */
+.acct-waterfall {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.acct-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.acct-box span {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.acct-box b {
+  font-size: 16px;
+}
+
+.acct-box small {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.acct-box-green { border-top-color: #059669; }
+.acct-box-red { border-top-color: #dc2626; }
+.acct-box-amber { border-top-color: #d97706; }
+.acct-box-ink { border-top-color: #0d0d0d; background: #fffdf5; }
+
+.acct-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .acct-two-col {
+    grid-template-columns: 1fr;
+  }
+}

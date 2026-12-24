@@ -759,9 +759,10 @@
     try {
       const p = await api('/api/performance');
       if (!p || !p.available) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty">Configura tus claves API para ver el rendimiento real.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="12" class="empty">Configura tus claves API para ver el rendimiento real.</td></tr>';
         return;
       }
+      state.lastPerformance = p;
       const pnlEl = $('perf-total-pnl');
       pnlEl.textContent = `${p.totalNetPnl >= 0 ? '+' : ''}$${p.totalNetPnl.toFixed(4)}`;
       pnlEl.className = `kpi-value mono ${p.totalNetPnl > 0 ? 'text-green' : p.totalNetPnl < 0 ? 'text-red' : ''}`;
@@ -773,27 +774,131 @@
       const formatAssetFee = (val) => {
         const n = Number(val);
         if (!Number.isFinite(n)) return String(val);
-        if (Math.abs(n) < 0.0001 && n !== 0) return n.toFixed(8).replace(/\.?0+$/, '');
         return n.toFixed(8).replace(/\.?0+$/, '');
       };
       const feeStr = Object.entries(p.feesByAsset || {}).map(([a, v]) => `${formatAssetFee(v)} ${a}`).join(' · ');
       $('perf-fees').textContent = feeStr || '0';
 
+      // Cascada contable: a dónde fue cada centavo
+      const a = p.accounting || {};
+      const wf = $('perf-waterfall');
+      if (wf) {
+        const fmt = (v) => `${Number(v || 0) >= 0 ? '+' : ''}$${Number(v || 0).toFixed(4)}`;
+        const fmtAbs = (v) => `$${Number(v || 0).toFixed(4)}`;
+        wf.innerHTML = `
+          <div class="acct-box" title="Suma de USDT invertidos en compras cerradas (emparejadas FIFO).">
+            <span>Total invertido</span>
+            <b class="mono">${fmtAbs(a.totalInvestedUsdt)}</b>
+            <small>Compras cerradas</small>
+          </div>
+          <div class="acct-box" title="Suma de USDT recuperados en ventas cerradas antes de comisiones.">
+            <span>Total recuperado</span>
+            <b class="mono">${fmtAbs(a.totalProceedsUsdt)}</b>
+            <small>Ventas brutas</small>
+          </div>
+          <div class="acct-box acct-box-green" title="Ganancia solo por diferencia de precio en operaciones ganadoras (antes de comisiones).">
+            <span>Ganancias brutas</span>
+            <b class="mono text-green">${fmt(a.totalGrossProfit)}</b>
+            <small>${a.grossWins || 0} lotes en positivo</small>
+          </div>
+          <div class="acct-box acct-box-red" title="Pérdida solo por diferencia de precio en operaciones perdedoras (antes de comisiones).">
+            <span>Pérdidas brutas</span>
+            <b class="mono text-red">${fmt(a.totalGrossLoss)}</b>
+            <small>Por precio (sin fee)</small>
+          </div>
+          <div class="acct-box acct-box-amber" title="Suma de comisiones de compra + venta en equivalente USDT.">
+            <span>− Comisiones totales</span>
+            <b class="mono text-amber">-$${Number(a.totalFeesUsdt || 0).toFixed(4)}</b>
+            <small>Compra $${Number(a.totalBuyFeesUsdt || 0).toFixed(4)} · Venta $${Number(a.totalSellFeesUsdt || 0).toFixed(4)}</small>
+          </div>
+          <div class="acct-box acct-box-ink" title="Conciliación exacta: Ganancias brutas + Pérdidas brutas − Comisiones totales = Neto real.">
+            <span>= Resultado neto real</span>
+            <b class="mono ${Number(a.totalNetPnl || 0) >= 0 ? 'text-green' : 'text-red'}">${fmt(a.totalNetPnl)}</b>
+            <small>PF: ${a.profitFactor !== null && a.profitFactor !== undefined ? a.profitFactor : '—'} · Fee ef.: ${a.effectiveFeePct !== null && a.effectiveFeePct !== undefined ? `${a.effectiveFeePct}%` : '—'}</small>
+          </div>`;
+      }
+
+      const insightEl = $('perf-fee-insight');
+      if (insightEl) {
+        const parts = [];
+        if (a.feeDragPctOfGrossProfit !== null && a.feeDragPctOfGrossProfit !== undefined) {
+          parts.push(`Las comisiones consumieron <b>${a.feeDragPctOfGrossProfit}%</b> de tus ganancias brutas.`);
+        }
+        if (a.flippedByFeeCount > 0) {
+          parts.push(`<b>${a.flippedByFeeCount}</b> operación(es) iban en ganancia/empate por precio pero terminaron en pérdida por la comisión de Binance.`);
+        }
+        if (a.totalFeesUsdt > 0) {
+          parts.push(`Recuerda: tener ≥$1 en BNB reduce el fee de 0.10% a 0.075% y evita sobrantes (dust).`);
+        }
+        insightEl.innerHTML = parts.join(' ');
+      }
+
+      // Desglose por par
+      const symBody = $('tbody-perf-symbols');
+      if (symBody) {
+        const syms = p.bySymbol || [];
+        if (!syms.length) {
+          symBody.innerHTML = '<tr><td colspan="6" class="empty">Sin operaciones cerradas aún.</td></tr>';
+        } else {
+          symBody.innerHTML = syms
+            .map((s) => `
+              <tr>
+                <td class="mono"><strong>${escapeHtml(s.symbol)}</strong></td>
+                <td class="mono">${s.trades}</td>
+                <td class="mono ${s.winRatePct >= 50 ? 'text-green' : 'text-red'}">${s.winRatePct !== null ? `${s.winRatePct}%` : '—'}</td>
+                <td class="mono ${s.grossPnl >= 0 ? 'text-green' : 'text-red'}">${s.grossPnl >= 0 ? '+' : ''}$${s.grossPnl.toFixed(4)}</td>
+                <td class="mono text-amber">$${s.feesUsdt.toFixed(4)}</td>
+                <td class="mono ${s.netPnl >= 0 ? 'text-green' : 'text-red'}"><b>${s.netPnl >= 0 ? '+' : ''}$${s.netPnl.toFixed(4)}</b></td>
+              </tr>`)
+            .join('');
+        }
+      }
+
+      // Inventario abierto / dust FIFO
+      const openBody = $('tbody-perf-open');
+      if (openBody) {
+        const inv = p.openInventory || [];
+        if (!inv.length) {
+          openBody.innerHTML = '<tr><td colspan="5" class="empty">Sin inventario sin emparejar (todo cerrado).</td></tr>';
+        } else {
+          openBody.innerHTML = inv
+            .map((o) => `
+              <tr>
+                <td class="mono"><strong>${escapeHtml(o.symbol)}</strong></td>
+                <td class="mono">${escapeHtml(o.qty)}</td>
+                <td class="mono">${formatPrice(o.avgEntryPrice)}</td>
+                <td class="mono">$${Number(o.costUsdt || 0).toFixed(4)}</td>
+                <td><span class="sim-pill ${o.isDust ? 'sim-pill-time' : 'sim-pill-tp'}">${o.isDust ? 'DUST' : 'ABIERTO'}</span></td>
+              </tr>`)
+            .join('');
+        }
+      }
+
       if ((p.recentClosed || []).length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty">Aún no hay operaciones cerradas emparejadas (BUY → SELL).</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="12" class="empty">Aún no hay operaciones cerradas emparejadas (BUY → SELL).</td></tr>';
       } else {
         tbody.innerHTML = p.recentClosed
-          .map((c) => `
+          .map((c) => {
+            const cls = c.classification || (c.netPnl >= 0 ? 'GANANCIA' : 'PÉRDIDA');
+            const pillCls = cls === 'GANANCIA' ? 'sim-pill-tp' : cls === 'VOLTEADA POR FEE' ? 'sim-pill-time' : 'sim-pill-sl';
+            const cost = Number(c.costUsdt || 0);
+            const proc = Number(c.proceedsUsdt !== undefined ? c.proceedsUsdt : cost + Number(c.grossPnl || 0));
+            return `
             <tr>
               <td class="mono muted">${escapeHtml(c.sellTime.replace('T', ' ').slice(0, 19))}</td>
               <td class="mono"><strong>${escapeHtml(c.symbol)}</strong></td>
               <td class="mono">${escapeHtml(c.qty)}</td>
               <td class="mono">${formatPrice(c.entryPrice)}</td>
               <td class="mono">${formatPrice(c.exitPrice)}</td>
-              <td class="mono text-amber">$${c.feesUsdt.toFixed(4)}</td>
+              <td class="mono">$${cost.toFixed(4)}</td>
+              <td class="mono">$${proc.toFixed(4)}</td>
+              <td class="mono ${c.grossPnl >= 0 ? 'text-green' : 'text-red'}">${c.grossPnl >= 0 ? '+' : ''}$${c.grossPnl.toFixed(4)}</td>
+              <td class="mono text-amber" title="Fee compra: $${Number(c.buyFeeUsdt || 0).toFixed(4)} · Fee venta: $${Number(c.sellFeeUsdt || 0).toFixed(4)}">$${c.feesUsdt.toFixed(4)}</td>
               <td class="mono ${c.netPnl >= 0 ? 'text-green' : 'text-red'}"><b>${c.netPnl >= 0 ? '+' : ''}$${c.netPnl.toFixed(4)}</b></td>
               <td class="mono ${c.netPct >= 0 ? 'text-green' : 'text-red'}">${c.netPct >= 0 ? '+' : ''}${c.netPct.toFixed(2)}%</td>
-            </tr>`)
+              <td><span class="sim-pill ${pillCls}">${escapeHtml(cls)}</span></td>
+            </tr>`;
+          })
           .join('');
       }
 
@@ -818,7 +923,7 @@
         state.perfChart.timeScale().fitContent();
       }
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="8" class="empty text-red">${escapeHtml(err.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="12" class="empty text-red">${escapeHtml(err.message)}</td></tr>`;
     }
   }
 
@@ -2354,6 +2459,44 @@
   });
 
   $('btn-perf-refresh')?.addEventListener('click', loadPerformance);
+  $('btn-perf-csv')?.addEventListener('click', () => {
+    const p = state.lastPerformance;
+    if (!p || !p.available || !(p.recentClosed || []).length) {
+      showToast('No hay operaciones cerradas para exportar todavía.', 'info');
+      return;
+    }
+    const header = [
+      'fecha_entrada', 'fecha_salida', 'par', 'cantidad',
+      'precio_entrada', 'precio_salida', 'invertido_usdt', 'recuperado_usdt',
+      'bruto_usdt', 'fee_compra_usdt', 'fee_venta_usdt', 'fee_total_usdt',
+      'neto_usdt', 'neto_pct', 'clasificacion',
+    ];
+    const rows = p.recentClosed.map((c) => [
+      c.buyTime,
+      c.sellTime,
+      c.symbol,
+      c.qty,
+      c.entryPrice,
+      c.exitPrice,
+      c.costUsdt,
+      c.proceedsUsdt ?? (c.costUsdt + c.grossPnl).toFixed(4),
+      c.grossPnl,
+      c.buyFeeUsdt ?? 0,
+      c.sellFeeUsdt ?? 0,
+      c.feesUsdt,
+      c.netPnl,
+      c.netPct,
+      c.classification || (c.netPnl >= 0 ? 'GANANCIA' : 'PÉRDIDA'),
+    ]);
+    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `informe-contable-binance-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
 
   // Modal Editar OCO completa
   function closeEditOcoModal() {

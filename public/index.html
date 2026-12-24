@@ -656,23 +656,66 @@
             </div>
           </div>
 
+          <div class="panel" style="border-top: 3px solid var(--ink);">
+            <div class="panel-header">
+              <h2>Informe contable · ¿A dónde fue el dinero?</h2>
+              <div style="display:flex; gap:6px;">
+                <button id="btn-perf-csv" class="btn btn-outline btn-sm" type="button" title="Descarga el libro mayor FIFO completo en formato CSV.">Descargar informe CSV</button>
+                <button id="btn-perf-refresh" class="btn btn-outline btn-sm" type="button">Actualizar</button>
+              </div>
+            </div>
+            <div id="perf-waterfall" class="acct-waterfall">
+              <div class="empty">Pulsa Actualizar para ver la conciliación exacta.</div>
+            </div>
+            <div id="perf-fee-insight" class="muted" style="font-size:12px; margin-top:8px;"></div>
+          </div>
+
           <div class="panel" style="border-top: 3px solid var(--duck);">
             <div class="panel-header">
               <h2>Curva de rendimiento acumulado</h2>
-              <button id="btn-perf-refresh" class="btn btn-outline btn-sm" type="button">Actualizar</button>
             </div>
             <div id="perf-chart-wrap" style="width:100%; height:220px;"></div>
           </div>
 
+          <div class="acct-two-col">
+            <div class="panel data-panel">
+              <div class="panel-header"><h2>Resultado por par</h2></div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Par</th><th>Ops</th><th>Win %</th><th>Bruto</th><th>Fees</th><th>Neto</th></tr>
+                  </thead>
+                  <tbody id="tbody-perf-symbols">
+                    <tr><td colspan="6" class="empty">Sin datos aún.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel data-panel">
+              <div class="panel-header"><h2>Inventario abierto / Polvo (FIFO)</h2></div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Par</th><th>Cant.</th><th>Entrada prom.</th><th>Costo USDT</th><th>Estado</th></tr>
+                  </thead>
+                  <tbody id="tbody-perf-open">
+                    <tr><td colspan="5" class="empty">Sin inventario sin emparejar.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
           <div class="panel data-panel">
-            <div class="panel-header"><h2>Operaciones cerradas (FIFO)</h2></div>
+            <div class="panel-header"><h2>Libro mayor de operaciones cerradas (FIFO)</h2></div>
             <div class="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Cierre</th><th>Par</th><th>Cant.</th><th>Entrada</th><th>Salida</th><th>Fee</th><th>PnL neto</th><th>%</th></tr>
+                  <tr><th>Cierre</th><th>Par</th><th>Cant.</th><th>Entrada</th><th>Salida</th><th>Invertido</th><th>Recuperado</th><th>Bruto</th><th>Fee total</th><th>Neto</th><th>%</th><th>Resultado</th></tr>
                 </thead>
                 <tbody id="tbody-performance">
-                  <tr><td colspan="8" class="empty">Pulsa Actualizar o ejecuta tu primera operación cerrada.</td></tr>
+                  <tr><td colspan="12" class="empty">Pulsa Actualizar o ejecuta tu primera operación cerrada.</td></tr>
                 </tbody>
               </table>
             </div>

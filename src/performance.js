@@ -56,10 +56,14 @@ function matchClosedTradesFifo(symbol, trades, feeRateFallback = 0.001) {
       while (sellRemaining > 1e-12 && buyQueue.length > 0) {
         const buyLot = buyQueue[0];
         const matchedQty = Math.min(sellRemaining, buyLot.remaining);
-        const grossPnl = (price - buyLot.price) * matchedQty;
-        const fees = (buyLot.commUsdtPerUnit + sellCommPerUnit) * matchedQty;
-        const netPnl = grossPnl - fees;
+        const proceeds = price * matchedQty;
         const cost = buyLot.price * matchedQty;
+        const grossPnl = proceeds - cost;
+        const buyFee = buyLot.commUsdtPerUnit * matchedQty;
+        const sellFee = sellCommPerUnit * matchedQty;
+        const fees = buyFee + sellFee;
+        const netPnl = grossPnl - fees;
+        const flippedByFee = grossPnl >= 0 && netPnl < 0;
 
         closed.push({
           symbol,
@@ -70,10 +74,15 @@ function matchClosedTradesFifo(symbol, trades, feeRateFallback = 0.001) {
           entryPrice: buyLot.price,
           exitPrice: price,
           costUsdt: Number(cost.toFixed(4)),
+          proceedsUsdt: Number(proceeds.toFixed(4)),
           grossPnl: Number(grossPnl.toFixed(4)),
+          buyFeeUsdt: Number(buyFee.toFixed(4)),
+          sellFeeUsdt: Number(sellFee.toFixed(4)),
           feesUsdt: Number(fees.toFixed(4)),
           netPnl: Number(netPnl.toFixed(4)),
           netPct: cost > 0 ? Number(((netPnl / cost) * 100).toFixed(2)) : 0,
+          flippedByFee,
+          classification: netPnl >= 0 ? 'GANANCIA' : flippedByFee ? 'VOLTEADA POR FEE' : 'PÉRDIDA',
         });
 
         buyLot.remaining -= matchedQty;
@@ -83,7 +92,26 @@ function matchClosedTradesFifo(symbol, trades, feeRateFallback = 0.001) {
     }
   }
 
-  return { closed, feesByAsset };
+  // Inventario abierto o polvo residual que quedo sin emparejar en FIFO
+  const openInventory = buyQueue
+    .filter((b) => b.remaining > 1e-12)
+    .reduce((acc, b) => {
+      acc.qty += b.remaining;
+      acc.costUsdt += b.remaining * b.price;
+      return acc;
+    }, { qty: 0, costUsdt: 0 });
+
+  const openLot = openInventory.qty > 1e-10
+    ? {
+        symbol,
+        qty: Number(openInventory.qty.toFixed(8)),
+        avgEntryPrice: openInventory.qty > 0 ? Number((openInventory.costUsdt / openInventory.qty).toFixed(4)) : 0,
+        costUsdt: Number(openInventory.costUsdt.toFixed(4)),
+        isDust: openInventory.costUsdt < 5,
+      }
+    : null;
+
+  return { closed, feesByAsset, openLot };
 }
 
 async function computePerformanceReport() {
@@ -109,6 +137,7 @@ async function computePerformanceReport() {
   const feeRateFallback = Number(config.estimatedFeePct || 0.1) / 100;
   const allClosed = [];
   const totalFeesByAsset = {};
+  const openInventory = [];
 
   for (const sym of symbolSet) {
     try {
@@ -117,8 +146,9 @@ async function computePerformanceReport() {
         limit: 500,
       });
       if (!Array.isArray(trades) || trades.length === 0) continue;
-      const { closed, feesByAsset } = matchClosedTradesFifo(sym, trades, feeRateFallback);
+      const { closed, feesByAsset, openLot } = matchClosedTradesFifo(sym, trades, feeRateFallback);
       allClosed.push(...closed);
+      if (openLot) openInventory.push(openLot);
       for (const [asset, amt] of Object.entries(feesByAsset)) {
         totalFeesByAsset[asset] = Number(((totalFeesByAsset[asset] || 0) + amt).toFixed(8));
       }
@@ -132,17 +162,70 @@ async function computePerformanceReport() {
   let cumPnl = 0;
   let peak = 0;
   let maxDrawdown = 0;
+  let totalInvestedUsdt = 0;
+  let totalProceedsUsdt = 0;
+  let totalGrossPnl = 0;
+  let totalGrossProfit = 0;
+  let totalGrossLoss = 0;
+  let totalBuyFeesUsdt = 0;
+  let totalSellFeesUsdt = 0;
+  let totalFeesUsdt = 0;
+  let grossWins = 0;
+  let flippedByFeeCount = 0;
+  let netWinSum = 0;
+  let netLossSum = 0;
+  const bySymbolMap = new Map();
   const wins = [];
   const losses = [];
   const equityCurve = [];
 
   for (const c of allClosed) {
     cumPnl += c.netPnl;
+    totalInvestedUsdt += Number(c.costUsdt || 0);
+    totalProceedsUsdt += Number(c.proceedsUsdt || c.costUsdt + c.grossPnl);
+    totalGrossPnl += Number(c.grossPnl || 0);
+    if (c.grossPnl >= 0) {
+      totalGrossProfit += c.grossPnl;
+      grossWins += 1;
+    } else {
+      totalGrossLoss += c.grossPnl;
+    }
+    totalBuyFeesUsdt += Number(c.buyFeeUsdt || 0);
+    totalSellFeesUsdt += Number(c.sellFeeUsdt || 0);
+    totalFeesUsdt += Number(c.feesUsdt || 0);
+    if (c.flippedByFee) flippedByFeeCount += 1;
+
     if (cumPnl > peak) peak = cumPnl;
     const dd = peak - cumPnl;
     if (dd > maxDrawdown) maxDrawdown = dd;
-    if (c.netPnl >= 0) wins.push(c.netPnl);
-    else losses.push(c.netPnl);
+    if (c.netPnl >= 0) {
+      wins.push(c.netPnl);
+      netWinSum += c.netPnl;
+    } else {
+      losses.push(c.netPnl);
+      netLossSum += Math.abs(c.netPnl);
+    }
+
+    if (!bySymbolMap.has(c.symbol)) {
+      bySymbolMap.set(c.symbol, {
+        symbol: c.symbol,
+        trades: 0,
+        wins: 0,
+        costUsdt: 0,
+        proceedsUsdt: 0,
+        grossPnl: 0,
+        feesUsdt: 0,
+        netPnl: 0,
+      });
+    }
+    const bs = bySymbolMap.get(c.symbol);
+    bs.trades += 1;
+    if (c.netPnl >= 0) bs.wins += 1;
+    bs.costUsdt += Number(c.costUsdt || 0);
+    bs.proceedsUsdt += Number(c.proceedsUsdt || c.costUsdt + c.grossPnl);
+    bs.grossPnl += Number(c.grossPnl || 0);
+    bs.feesUsdt += Number(c.feesUsdt || 0);
+    bs.netPnl += Number(c.netPnl || 0);
 
     equityCurve.push({
       time: Math.floor(c.sellTs / 1000),
@@ -150,6 +233,19 @@ async function computePerformanceReport() {
     });
   }
 
+  const bySymbol = Array.from(bySymbolMap.values())
+    .map((b) => ({
+      ...b,
+      winRatePct: b.trades > 0 ? Math.round((b.wins / b.trades) * 100) : null,
+      costUsdt: Number(b.costUsdt.toFixed(4)),
+      proceedsUsdt: Number(b.proceedsUsdt.toFixed(4)),
+      grossPnl: Number(b.grossPnl.toFixed(4)),
+      feesUsdt: Number(b.feesUsdt.toFixed(4)),
+      netPnl: Number(b.netPnl.toFixed(4)),
+    }))
+    .sort((a, b) => b.netPnl - a.netPnl);
+
+  const totalVolume = totalInvestedUsdt + totalProceedsUsdt;
   const totalClosed = allClosed.length;
   const winRatePct = totalClosed > 0 ? Math.round((wins.length / totalClosed) * 100) : null;
   const avgWin = wins.length > 0 ? Number((wins.reduce((a, b) => a + b, 0) / wins.length).toFixed(4)) : 0;
@@ -166,8 +262,30 @@ async function computePerformanceReport() {
     avgLoss,
     maxDrawdown: Number(maxDrawdown.toFixed(4)),
     feesByAsset: totalFeesByAsset,
+    accounting: {
+      totalInvestedUsdt: Number(totalInvestedUsdt.toFixed(4)),
+      totalProceedsUsdt: Number(totalProceedsUsdt.toFixed(4)),
+      totalGrossPnl: Number(totalGrossPnl.toFixed(4)),
+      totalGrossProfit: Number(totalGrossProfit.toFixed(4)),
+      totalGrossLoss: Number(totalGrossLoss.toFixed(4)),
+      totalBuyFeesUsdt: Number(totalBuyFeesUsdt.toFixed(4)),
+      totalSellFeesUsdt: Number(totalSellFeesUsdt.toFixed(4)),
+      totalFeesUsdt: Number(totalFeesUsdt.toFixed(4)),
+      totalNetPnl: Number(cumPnl.toFixed(4)),
+      grossWins,
+      netWins: wins.length,
+      flippedByFeeCount,
+      feeDragPctOfGrossProfit:
+        totalGrossProfit > 0 ? Number(((totalFeesUsdt / totalGrossProfit) * 100).toFixed(1)) : null,
+      effectiveFeePct:
+        totalVolume > 0 ? Number(((totalFeesUsdt / totalVolume) * 100).toFixed(3)) : null,
+      profitFactor:
+        netLossSum > 0 ? Number((netWinSum / netLossSum).toFixed(2)) : netWinSum > 0 ? 9.99 : null,
+    },
+    bySymbol,
+    openInventory,
     equityCurve,
-    recentClosed: [...allClosed].reverse().slice(0, 50),
+    recentClosed: [...allClosed].reverse().slice(0, 100),
   };
 }
 
