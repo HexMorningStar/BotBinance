@@ -14,11 +14,12 @@ const crypto = require('crypto');
 const config = require('./config');
 const exchange = require('./exchange');
 const logger = require('./logger');
+const db = require('./db');
 const notifier = require('./notifier');
 
-// Estado de control en memoria
+// Estado de control (persistido en SQLite para sobrevivir reinicios de PM2)
 let inFlight = false;
-let killSwitchActive = false;
+let killSwitchActive = db.getState('kill_switch', 'false') === 'true';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -35,6 +36,7 @@ function isKillSwitchActive() {
 
 function setKillSwitch(active) {
   killSwitchActive = Boolean(active);
+  db.setState('kill_switch', killSwitchActive ? 'true' : 'false');
   logger.warn(`Kill Switch ${killSwitchActive ? 'ACTIVADO (nuevas compras pausadas)' : 'DESACTIVADO (operacion habilitada)'}.`);
   return killSwitchActive;
 }
@@ -530,8 +532,28 @@ async function ejecutarOperacion({
     );
 
     const netSellableQtyRaw = Math.max(0, executedQty - totalBaseCommission);
-    const sellQtyStr = exchange.formatByStep(netSellableQtyRaw, filters.stepSize);
+    let effectiveRawQty = netSellableQtyRaw;
+    try {
+      const freeBaseNow = await exchange.getFreeBalance(filters.baseAsset);
+      if (Number.isFinite(freeBaseNow) && freeBaseNow > 0) {
+        effectiveRawQty = Math.min(netSellableQtyRaw, freeBaseNow);
+      }
+    } catch (_) {
+      // usa calculo de orden si falla lectura de saldo libre
+    }
+
+    const sellQtyStr = exchange.formatByStep(effectiveRawQty, filters.stepSize);
     const sellQty = Number(sellQtyStr);
+    const dustDelta = Number((effectiveRawQty - sellQty).toFixed(10));
+    if (dustDelta > 0) {
+      db.recordDust({
+        par: pair,
+        baseAsset: filters.baseAsset,
+        dustDelta,
+        sourceOrderId: buyOrderId,
+        nota: 'DUST_CARRYOVER tras floorToStep',
+      });
+    }
 
     const estSlLimitPrice = Number(
       exchange.formatByStep(avgEntryPrice * (1 - slLimit / 100), filters.tickSize)
@@ -829,6 +851,14 @@ async function moverSlABreakEven({ symbol, tpPrice, quantity, breakEvenPrice }) 
       throw new Error(`El limite del SL (${slLimitStr}) quedo >= activador (${slStopStr}) tras redondear.`);
     }
 
+    // Pre-validacion MIN_NOTIONAL ANTES de cancelar la OCO anterior
+    const estQty = Number(quantity) > 0 ? Number(quantity) : 0;
+    if (estQty > 0 && estQty * Number(slLimitStr) < filters.minNotional) {
+      throw new Error(
+        `El total al precio SL límite (${(estQty * Number(slLimitStr)).toFixed(4)} USDT) queda bajo MIN_NOTIONAL (${filters.minNotional}). No se canceló la OCO actual.`
+      );
+    }
+
     // Cancela las ordenes abiertas SELL de ese par (OCO actual)
     const open = await exchange.getOpenOrders(pair);
     for (const o of open) {
@@ -850,14 +880,33 @@ async function moverSlABreakEven({ symbol, tpPrice, quantity, breakEvenPrice }) 
       throw new Error(`Saldo libre insuficiente (${sellQtyStr} ${filters.baseAsset}) tras cancelar la OCO anterior.`);
     }
 
-    const ocoResult = await exchange.placeOcoSellOrder({
-      symbol: pair,
-      quantity: sellQtyStr,
-      tpPrice: tpStr,
-      slStopPrice: slStopStr,
-      slLimitPrice: slLimitStr,
-      listClientOrderId: makeClientId('be'),
-    });
+    let ocoResult = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= config.ocoMaxRetries; attempt += 1) {
+      try {
+        ocoResult = await exchange.placeOcoSellOrder({
+          symbol: pair,
+          quantity: sellQtyStr,
+          tpPrice: tpStr,
+          slStopPrice: slStopStr,
+          slLimitPrice: slLimitStr,
+          listClientOrderId: makeClientId('be'),
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < config.ocoMaxRetries) await sleep(1000 * attempt);
+      }
+    }
+
+    if (!ocoResult) {
+      const critMsg =
+        `POSICIÓN DESCUBIERTA en ${pair}: se canceló la OCO anterior pero falló la nueva tras ${config.ocoMaxRetries} intentos. ` +
+        `Cantidad libre sin protección: ${sellQtyStr} ${filters.baseAsset}. Usa "Proteger OCO" de inmediato.`;
+      logger.error(critMsg);
+      await notifier.enviarAlerta(`🚨 ALERTA CRÍTICA: ${pair} SIN OCO`, critMsg);
+      throw new Error(`${critMsg} (${lastErr ? lastErr.message : ''})`);
+    }
 
     logger.registrarEvento({
       par: pair,
@@ -932,6 +981,13 @@ async function editarOcoCompleta({ symbol, tpPrice, slStopPrice, slLimitPrice, q
       throw new Error(`Tras redondear al tickSize (${filters.tickSize}), el SL limite quedo >= activador.`);
     }
 
+    const estQty = Number(quantity) > 0 ? Number(quantity) : 0;
+    if (estQty > 0 && estQty * Number(slLimitStr) < filters.minNotional) {
+      throw new Error(
+        `El total al precio SL límite (${(estQty * Number(slLimitStr)).toFixed(4)} USDT) queda bajo MIN_NOTIONAL (${filters.minNotional}). No se canceló la OCO actual.`
+      );
+    }
+
     const open = await exchange.getOpenOrders(pair);
     for (const o of open) {
       if (o.side === 'SELL') {
@@ -951,14 +1007,33 @@ async function editarOcoCompleta({ symbol, tpPrice, slStopPrice, slLimitPrice, q
       throw new Error(`Saldo libre insuficiente (${sellQtyStr} ${filters.baseAsset}) tras cancelar la OCO anterior.`);
     }
 
-    const ocoResult = await exchange.placeOcoSellOrder({
-      symbol: pair,
-      quantity: sellQtyStr,
-      tpPrice: tpStr,
-      slStopPrice: slStopStr,
-      slLimitPrice: slLimitStr,
-      listClientOrderId: makeClientId('edit'),
-    });
+    let ocoResult = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= config.ocoMaxRetries; attempt += 1) {
+      try {
+        ocoResult = await exchange.placeOcoSellOrder({
+          symbol: pair,
+          quantity: sellQtyStr,
+          tpPrice: tpStr,
+          slStopPrice: slStopStr,
+          slLimitPrice: slLimitStr,
+          listClientOrderId: makeClientId('edit'),
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < config.ocoMaxRetries) await sleep(1000 * attempt);
+      }
+    }
+
+    if (!ocoResult) {
+      const critMsg =
+        `POSICIÓN DESCUBIERTA en ${pair}: se canceló la OCO anterior pero falló la nueva tras ${config.ocoMaxRetries} intentos. ` +
+        `Cantidad libre sin protección: ${sellQtyStr} ${filters.baseAsset}. Usa "Proteger OCO" de inmediato.`;
+      logger.error(critMsg);
+      await notifier.enviarAlerta(`🚨 ALERTA CRÍTICA: ${pair} SIN OCO`, critMsg);
+      throw new Error(`${critMsg} (${lastErr ? lastErr.message : ''})`);
+    }
 
     logger.registrarEvento({
       par: pair,

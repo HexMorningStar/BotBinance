@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const db = require('./db');
 
 const AUDIT_LOG_PATH = path.resolve(__dirname, '..', 'auth_audit.log');
 const COOKIE_NAME = 'bot_binance_sid';
@@ -45,14 +46,21 @@ function appendAudit(event, ip, user = '', detail = '') {
   }
 }
 
+function isLoopbackAddress(addr = '') {
+  const s = String(addr);
+  return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1';
+}
+
 function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (xff) {
-    return String(xff).split(',')[0].trim();
+  const remote = req.socket?.remoteAddress || 'unknown';
+  // Confiar en X-Forwarded-For / X-Real-IP SOLO detras de proxy local (Nginx en loopback)
+  if (isLoopbackAddress(remote)) {
+    const xff = req.headers['x-forwarded-for'];
+    if (xff) return String(xff).split(',')[0].trim();
+    const realIp = req.headers['x-real-ip'];
+    if (realIp) return String(realIp).trim();
   }
-  const realIp = req.headers['x-real-ip'];
-  if (realIp) return String(realIp).trim();
-  return req.socket?.remoteAddress || 'unknown';
+  return remote;
 }
 
 function safeEqualString(a, b) {
@@ -166,7 +174,7 @@ function generateTotpSecret() {
  */
 function checkRateLimit(ip) {
   const now = Date.now();
-  const rec = ipAttempts.get(ip);
+  const rec = db.getIpRateLimit(ip) || ipAttempts.get(ip);
   if (!rec) return { allowed: true, retryAfterSec: 0 };
 
   if (rec.lockedUntil && rec.lockedUntil > now) {
@@ -180,18 +188,20 @@ function checkRateLimit(ip) {
 
 function recordFailure(ip, user) {
   const now = Date.now();
-  const rec = ipAttempts.get(ip) || { failures: [], lockedUntil: 0 };
-  rec.failures = rec.failures.filter((t) => now - t < FAILURE_WINDOW_MS);
+  const rec = db.getIpRateLimit(ip) || ipAttempts.get(ip) || { failures: [], lockedUntil: 0 };
+  rec.failures = (rec.failures || []).filter((t) => now - t < FAILURE_WINDOW_MS);
   rec.failures.push(now);
   if (rec.failures.length >= MAX_FAILURES) {
     rec.lockedUntil = now + LOCKOUT_MS;
     appendAudit('LOCKOUT', ip, user, `IP bloqueada ${Math.round(LOCKOUT_MS / 60000)} min por fuerza bruta`);
   }
   ipAttempts.set(ip, rec);
+  db.setIpRateLimit(ip, rec.failures, rec.lockedUntil);
 }
 
 function clearFailures(ip) {
   ipAttempts.delete(ip);
+  db.clearIpRateLimit(ip);
 }
 
 function parseCookies(req) {
@@ -239,7 +249,7 @@ function verifySessionToken(token) {
   try {
     const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8'));
     if (!payload || !payload.exp || Date.now() > payload.exp) return null;
-    if (payload.jti && revokedTokens.has(payload.jti)) return null;
+    if (payload.jti && (revokedTokens.has(payload.jti) || db.isSessionRevoked(payload.jti))) return null;
     return payload;
   } catch (_) {
     return null;
@@ -259,6 +269,7 @@ function revokeSession(req) {
   const payload = verifySessionToken(token);
   if (payload && payload.jti) {
     revokedTokens.set(payload.jti, payload.exp);
+    db.addRevokedSession(payload.jti, payload.exp);
   }
   // Limpieza oportunista de revocados expirados
   const now = Date.now();

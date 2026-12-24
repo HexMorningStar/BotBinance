@@ -291,6 +291,15 @@ function analyzeEntryContext({
     notes.push(`Volumen activo (${relVol.toFixed(2)}× sobre promedio de 20 velas).`);
   }
 
+  // Advertencia especifica: zona extendida con volumen bajo (posible agotamiento)
+  const extendedLowVolWarning = rangePosPct > 85 && relVol < 0.7;
+  if (extendedLowVolWarning) {
+    score -= 10;
+    notes.push(
+      `⚠️ Zona extendida (${rangePosPct.toFixed(0)}%) con volumen bajo (${relVol.toFixed(2)}×): posible agotamiento o ruptura falsa.`
+    );
+  }
+
   score = Math.round(clamp(score, 0, 100));
 
   let statusLabel = 'Neutral';

@@ -421,7 +421,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    if (req.method === 'POST' && pathname.startsWith('/api/')) {
+    if (['POST', 'PUT', 'DELETE'].includes(req.method) && pathname.startsWith('/api/')) {
       validarOrigenLocal(req);
     }
 
@@ -520,6 +520,11 @@ const server = http.createServer(async (req, res) => {
         accountOk,
         accountError,
       });
+    }
+
+    // --- Dust carryover ledger ---
+    if (req.method === 'GET' && pathname === '/api/dust') {
+      return sendJson(res, 200, { items: db.getDustSummary() });
     }
 
     // --- Rendimiento real acumulado (FIFO sobre myTrades) ---
@@ -1198,8 +1203,11 @@ setInterval(async () => {
 
     if (!config.hasTelegram()) return;
 
-    // 3b. Watchdog del User Data Stream (>5 min caido -> alerta Telegram)
+    // 3b. Watchdog del User Data Stream (>5 min caido -> alerta Telegram) + reconciliacion de gaps SL
     const health = stream.getHealth();
+    if (config.hasCredentials()) {
+      stream.reconcileFromRest().catch(() => {});
+    }
     if (health.downForSec >= 300 && !stream.downAlertSent) {
       stream.downAlertSent = true;
       await notifier.enviarAlerta(

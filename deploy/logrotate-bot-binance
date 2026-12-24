@@ -1,0 +1,13 @@
+# Copiar a /etc/logrotate.d/bot-binance en el Droplet Ubuntu
+/var/www/bot-binance/auth_audit.log
+/var/www/bot-binance/pm2-out.log
+/var/www/bot-binance/pm2-error.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    maxsize 10M
+}

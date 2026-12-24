@@ -1,6 +1,7 @@
 /**
  * Capa de persistencia atomica SQLite usando node:sqlite nativo (Node 22+).
- * Si el entorno no soporta node:sqlite, degrada sin errores a CSV.
+ * Migraciones seguras idempotentes (CREATE TABLE IF NOT EXISTS / ALTER TABLE controlado).
+ * Si el entorno no soporta node:sqlite, degrada sin errores a memoria/CSV.
  */
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +37,43 @@ function initDb() {
       );
       CREATE INDEX IF NOT EXISTS idx_events_par ON events(par);
       CREATE INDEX IF NOT EXISTS idx_events_fecha ON events(fecha);
+
+      CREATE TABLE IF NOT EXISTS state_kv (
+        key TEXT PRIMARY KEY,
+        value TEXT,
+        updated_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS revoked_sessions (
+        jti TEXT PRIMARY KEY,
+        exp INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ip_rate_limits (
+        ip TEXT PRIMARY KEY,
+        failures_json TEXT NOT NULL,
+        locked_until INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS dust_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fecha TEXT NOT NULL,
+        par TEXT NOT NULL,
+        base_asset TEXT NOT NULL,
+        dust_delta TEXT NOT NULL,
+        source_order_id TEXT,
+        nota TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_dust_par ON dust_ledger(par);
     `);
+
+    // Migracion controlada: columna event_key para idempotencia de executionReport
+    const cols = db.prepare('PRAGMA table_info(events)').all();
+    if (!cols.some((c) => c.name === 'event_key')) {
+      db.exec('ALTER TABLE events ADD COLUMN event_key TEXT');
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_events_key ON events(event_key) WHERE event_key IS NOT NULL');
+
     enabled = true;
   } catch (_) {
     enabled = false;
@@ -44,14 +81,16 @@ function initDb() {
   return enabled;
 }
 
-function insertEvent(row) {
+function insertEvent(row, eventKey = null) {
   if (!initDb()) return false;
   try {
-    const stmt = db.prepare(`
-      INSERT INTO events (fecha, par, order_id, tipo, lado, precio, cantidad, total_usdt, comision, activo_comision, estado, pnl_estimado, nota)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    stmt.run(
+    const sql = eventKey
+      ? `INSERT OR IGNORE INTO events (fecha, par, order_id, tipo, lado, precio, cantidad, total_usdt, comision, activo_comision, estado, pnl_estimado, nota, event_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT INTO events (fecha, par, order_id, tipo, lado, precio, cantidad, total_usdt, comision, activo_comision, estado, pnl_estimado, nota, event_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const stmt = db.prepare(sql);
+    const info = stmt.run(
       row.fecha || '',
       row.par || '',
       String(row.order_id ?? ''),
@@ -64,9 +103,10 @@ function insertEvent(row) {
       row.activo_comision || '',
       row.estado || '',
       row.pnl_estimado || '',
-      row.nota || ''
+      row.nota || '',
+      eventKey
     );
-    return true;
+    return info.changes > 0;
   } catch (_) {
     return false;
   }
@@ -85,6 +125,125 @@ function getRecentEvents(limit = 100) {
   }
 }
 
+// --- Key-Value persistente (kill_switch, last_reconciled_ts, etc.) ---
+function getState(key, fallback = null) {
+  if (!initDb()) return fallback;
+  try {
+    const row = db.prepare('SELECT value FROM state_kv WHERE key = ?').get(String(key));
+    return row ? row.value : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function setState(key, value) {
+  if (!initDb()) return false;
+  try {
+    db.prepare(`
+      INSERT INTO state_kv (key, value, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(String(key), String(value), new Date().toISOString());
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// --- Sesiones revocadas persistentes ---
+function addRevokedSession(jti, exp) {
+  if (!initDb()) return false;
+  try {
+    db.prepare('INSERT OR REPLACE INTO revoked_sessions (jti, exp) VALUES (?, ?)').run(String(jti), Number(exp));
+    db.prepare('DELETE FROM revoked_sessions WHERE exp < ?').run(Date.now());
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function isSessionRevoked(jti) {
+  if (!initDb()) return false;
+  try {
+    const row = db.prepare('SELECT exp FROM revoked_sessions WHERE jti = ?').get(String(jti));
+    return Boolean(row && Number(row.exp) >= Date.now());
+  } catch (_) {
+    return false;
+  }
+}
+
+// --- Rate limit por IP persistente ---
+function getIpRateLimit(ip) {
+  if (!initDb()) return null;
+  try {
+    const row = db.prepare('SELECT failures_json, locked_until FROM ip_rate_limits WHERE ip = ?').get(String(ip));
+    if (!row) return null;
+    return {
+      failures: JSON.parse(row.failures_json || '[]'),
+      lockedUntil: Number(row.locked_until || 0),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function setIpRateLimit(ip, failures, lockedUntil) {
+  if (!initDb()) return false;
+  try {
+    db.prepare(`
+      INSERT INTO ip_rate_limits (ip, failures_json, locked_until)
+      VALUES (?, ?, ?)
+      ON CONFLICT(ip) DO UPDATE SET failures_json = excluded.failures_json, locked_until = excluded.locked_until
+    `).run(String(ip), JSON.stringify(failures || []), Number(lockedUntil || 0));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function clearIpRateLimit(ip) {
+  if (!initDb()) return false;
+  try {
+    db.prepare('DELETE FROM ip_rate_limits WHERE ip = ?').run(String(ip));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// --- Registro de remanente residual (dust_delta / DUST_CARRYOVER) ---
+function recordDust({ par, baseAsset, dustDelta, sourceOrderId = '', nota = '' }) {
+  if (!initDb()) return false;
+  try {
+    db.prepare(`
+      INSERT INTO dust_ledger (fecha, par, base_asset, dust_delta, source_order_id, nota)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      new Date().toISOString(),
+      String(par || ''),
+      String(baseAsset || ''),
+      String(dustDelta ?? '0'),
+      String(sourceOrderId ?? ''),
+      String(nota || 'DUST_CARRYOVER')
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function getDustSummary() {
+  if (!initDb()) return [];
+  try {
+    return db.prepare(`
+      SELECT id, fecha, par, base_asset, dust_delta, source_order_id, nota
+      FROM dust_ledger ORDER BY id DESC LIMIT 50
+    `).all();
+  } catch (_) {
+    return [];
+  }
+}
+
 function isEnabled() {
   return initDb();
 }
@@ -93,6 +252,15 @@ module.exports = {
   initDb,
   insertEvent,
   getRecentEvents,
+  getState,
+  setState,
+  addRevokedSession,
+  isSessionRevoked,
+  getIpRateLimit,
+  setIpRateLimit,
+  clearIpRateLimit,
+  recordDust,
+  getDustSummary,
   isEnabled,
   DB_PATH,
 };

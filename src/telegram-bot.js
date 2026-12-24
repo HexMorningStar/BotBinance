@@ -40,15 +40,26 @@ async function handleCommand(text, getTrackerItems, stream) {
 
     case '/estado': {
       let freeUsdt = '—';
+      let bnbLine = '';
       if (config.hasCredentials()) {
         try {
-          freeUsdt = `${(await exchange.getFreeBalance('USDT')).toFixed(2)} USDT`;
+          const [u, bnbFree, bnbPrice] = await Promise.all([
+            exchange.getFreeBalance('USDT'),
+            exchange.getFreeBalance('BNB').catch(() => 0),
+            exchange.getTickerPrice('BNBUSDT').catch(() => 0),
+          ]);
+          freeUsdt = `${u.toFixed(2)} USDT`;
+          const bnbUsdt = bnbFree * bnbPrice;
+          bnbLine = `\n🟡 BNB: <code>${bnbFree.toFixed(5)}</code> (~$${bnbUsdt.toFixed(2)})` +
+            (bnbUsdt < config.minBnbAlertUsdt
+              ? ` ⚠️ <i>bajo umbral ($${config.minBnbAlertUsdt}): considera tener BNB para descuento 0.075%</i>`
+              : '');
         } catch (_) {}
       }
       const st = stream ? stream.getHealth() : { running: false };
       await notifier.enviarAlerta(
         '📡 Estado del bot',
-        `💰 USDT libre: <code>${freeUsdt}</code>\n` +
+        `💰 USDT libre: <code>${freeUsdt}</code>${bnbLine}\n` +
           `🛡️ Modo: <b>${config.dryRun ? 'DRY_RUN' : 'REAL'}</b>\n` +
           `⛔ Kill Switch: <b>${executor.isKillSwitchActive() ? 'ACTIVO (pausado)' : 'Inactivo'}</b>\n` +
           `📶 User Data Stream: <b>${st.running ? 'ONLINE' : 'OFFLINE'}</b>` +

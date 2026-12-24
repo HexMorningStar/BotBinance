@@ -10,6 +10,7 @@ const WebSocket = require('ws');
 const config = require('./config');
 const exchange = require('./exchange');
 const logger = require('./logger');
+const db = require('./db');
 const notifier = require('./notifier');
 
 class UserDataStream {
@@ -26,6 +27,77 @@ class UserDataStream {
     this.connectedAt = null;
     this.disconnectedAt = null;
     this.downAlertSent = false;
+    this.triggeredStops = new Map(); // orderId -> { symbol, triggeredAt, alerted }
+  }
+
+  /**
+   * Reconciliacion REST tras inicio o reconexion WS para no perder eventos durante microcortes.
+   */
+  async reconcileFromRest() {
+    if (!config.hasCredentials()) return;
+    try {
+      const openOrders = await exchange.getOpenOrders();
+      const now = Date.now();
+      const lastTs = Number(db.getState('last_reconciled_ts', '0')) || (now - 6 * 3600 * 1000);
+
+      // Revisa ordenes STOP_LOSS_LIMIT que ya se dispararon (isWorking === false) para alerta de gap > 45s
+      for (const o of openOrders || []) {
+        if (o.type === 'STOP_LOSS_LIMIT' && o.isWorking === false && o.status === 'NEW') {
+          const existing = this.triggeredStops.get(o.orderId);
+          if (!existing) {
+            this.triggeredStops.set(o.orderId, {
+              symbol: o.symbol,
+              triggeredAt: o.updateTime || now,
+              alerted: false,
+            });
+          } else if (!existing.alerted && now - existing.triggeredAt >= 45000) {
+            existing.alerted = true;
+            await notifier.enviarAlerta(
+              `🚨 URGENTE: SL activado sin llenarse (${o.symbol})`,
+              `La orden STOP_LOSS_LIMIT #${o.orderId} lleva más de 45s en el libro sin ejecutarse (posible salto rápido / gap).\n` +
+                `Revisa el Tracker y valora ejecutar <b>Vender Emerg.</b> (cierre a mercado).`,
+              { rawHtml: true }
+            );
+          }
+        }
+      }
+
+      // Reconciliar trades recientes por par vigilado/abierto desde lastTs
+      const syms = new Set([...config.telegramWatchSymbols, ...(openOrders || []).map((o) => o.symbol)]);
+      for (const sym of syms) {
+        try {
+          const trades = await exchange.signedRequest('GET', '/api/v3/myTrades', {
+            symbol: sym,
+            startTime: lastTs,
+            limit: 50,
+          });
+          for (const t of Array.isArray(trades) ? trades : []) {
+            const eventKey = `rest-trade-${sym}-${t.id}`;
+            logger.registrarEvento(
+              {
+                fecha: new Date(t.time).toISOString(),
+                par: sym,
+                order_id: t.orderId,
+                tipo: t.isMaker ? 'LIMIT_MAKER' : 'TRADE',
+                lado: t.isBuyer ? 'BUY' : 'SELL',
+                precio: t.price,
+                cantidad: t.qty,
+                total_usdt: Number(t.quoteQty || 0).toFixed(4),
+                comision: t.commission,
+                activo_comision: t.commissionAsset,
+                estado: 'FILLED',
+                nota: `Reconciliación REST (tradeId=${t.id})`,
+              },
+              { eventKey }
+            );
+          }
+        } catch (_) {}
+      }
+
+      db.setState('last_reconciled_ts', String(now));
+    } catch (_) {
+      // no interrumpir stream
+    }
   }
 
   getHealth() {
@@ -175,6 +247,7 @@ class UserDataStream {
               notifier.enviarAlerta('✅ User Data Stream recuperado', 'Las alertas instantáneas de TP/SL vuelven a estar activas.').catch(() => {});
             }
             this.disconnectedAt = null;
+            this.reconcileFromRest().catch(() => {});
             logger.ok(`User Data Stream activo (Spot WebSocket API | ${config.useTestnet ? 'TESTNET' : 'PRODUCCION'}).`);
             if (!settled) {
               settled = true;
@@ -354,20 +427,24 @@ class UserDataStream {
         }
       }
 
-      logger.registrarEvento({
-        par: symbol,
-        order_id: orderId,
-        tipo: isOco ? `OCO:${orderType}` : orderType,
-        lado: side,
-        precio: lastPrice > 0 ? lastPrice.toString() : event.p,
-        cantidad: lastQty > 0 ? lastQty.toString() : event.q,
-        total_usdt: cumQuote > 0 ? cumQuote.toFixed(4) : '',
-        comision: commission,
-        activo_comision: commissionAsset,
-        estado: execStatus,
-        pnl_estimado: pnlEstimado,
-        nota: `WS executionReport (${event.x || execStatus})`,
-      });
+      const eventKey = `ws-${symbol}-${orderId}-${execStatus}-${event.t || event.E || lastQty}`;
+      logger.registrarEvento(
+        {
+          par: symbol,
+          order_id: orderId,
+          tipo: isOco ? `OCO:${orderType}` : orderType,
+          lado: side,
+          precio: lastPrice > 0 ? lastPrice.toString() : event.p,
+          cantidad: lastQty > 0 ? lastQty.toString() : event.q,
+          total_usdt: cumQuote > 0 ? cumQuote.toFixed(4) : '',
+          comision: commission,
+          activo_comision: commissionAsset,
+          estado: execStatus,
+          pnl_estimado: pnlEstimado,
+          nota: `WS executionReport (${event.x || execStatus})`,
+        },
+        { eventKey }
+      );
     } else if (event.e === 'listStatus') {
       logger.info(
         `Evento OCO (listStatus) ${event.s} | orderListId=${event.g} | estado=${event.L}`

@@ -124,7 +124,7 @@ function error(msg) {
  * Escribe un evento estructurado en bitacora.csv y lo imprime en consola.
  * @param {Object} entry
  */
-function registrarEvento(entry = {}) {
+function registrarEvento(entry = {}, options = {}) {
   ensureCsvFile();
 
   const row = {
@@ -143,9 +143,16 @@ function registrarEvento(entry = {}) {
     nota: entry.nota || '',
   };
 
+  // Si viene eventKey (ej. executionReport de WS), dedupe atomico en SQLite
+  if (options && options.eventKey && db.isEnabled()) {
+    const inserted = db.insertEvent(row, options.eventKey);
+    if (!inserted) return row; // duplicado ignorado
+  } else {
+    db.insertEvent(row, null);
+  }
+
   const csvLine = CSV_HEADERS.map((key) => escapeCsvValue(row[key])).join(',');
   fs.appendFileSync(config.logFile, `${csvLine}\n`, 'utf8');
-  db.insertEvent(row);
 
   const color =
     row.estado === 'FILLED' || row.estado === 'SIMULACION'

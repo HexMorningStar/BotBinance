@@ -8,7 +8,16 @@ const exchange = require('./exchange');
 const logger = require('./logger');
 
 function matchClosedTradesFifo(symbol, trades, feeRateFallback = 0.001) {
-  const sorted = [...trades].sort((a, b) => Number(a.time) - Number(b.time));
+  // Deduplicar trades por id para garantizar idempotencia
+  const seenIds = new Set();
+  const unique = [];
+  for (const t of trades || []) {
+    const key = t.id !== undefined ? String(t.id) : `${t.orderId}-${t.time}-${t.qty}`;
+    if (seenIds.has(key)) continue;
+    seenIds.add(key);
+    unique.push(t);
+  }
+  const sorted = unique.sort((a, b) => Number(a.time) - Number(b.time));
   const buyQueue = [];
   const closed = [];
   const feesByAsset = {};

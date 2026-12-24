@@ -71,6 +71,7 @@ const config = {
   maxOrderUsdt: Math.max(parseNumber(process.env.MAX_ORDER_USDT, 50), 6),
   maxDailyUsdt: Math.max(parseNumber(process.env.MAX_DAILY_USDT, 200), 6),
   maxOpenPositions: Math.max(1, Math.floor(parseNumber(process.env.MAX_OPEN_POSITIONS, 3))),
+  minBnbAlertUsdt: parseNumber(process.env.MIN_BNB_ALERT_USDT, 1),
   estimatedFeePct: parseNumber(process.env.ESTIMATED_FEE_PCT, 0.1),
   ocoMaxRetries: Math.max(1, Math.min(5, Math.floor(parseNumber(process.env.OCO_MAX_RETRIES, 3)))),
   orderFillTimeoutSec: Math.max(parseNumber(process.env.ORDER_FILL_TIMEOUT_SEC, 60), 5),
