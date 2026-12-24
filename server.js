@@ -10,6 +10,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
+const QRCode = require('qrcode');
 
 const config = require('./src/config');
 const auth = require('./src/auth');
@@ -70,6 +71,24 @@ function mergeAndSaveKlines(symbol, interval, freshCandles, maxCandles = 1000) {
 }
 
 const stream = new UserDataStream();
+let pendingTotpSetup = null;
+
+/**
+ * Actualiza (o agrega) una clave en config.env manteniendo permisos estrictos (0600).
+ */
+function updateEnvFile(key, value) {
+  const envPath = path.join(__dirname, 'config.env');
+  const targetPath = fs.existsSync(envPath) ? envPath : path.join(__dirname, '.env');
+  let content = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf8') : '';
+  const regex = new RegExp(`^${key}=.*$`, 'm');
+  const line = `${key}=${value}`;
+  if (regex.test(content)) {
+    content = content.replace(regex, line);
+  } else {
+    content = `${content.replace(/\s*$/, '')}\n${line}\n`;
+  }
+  fs.writeFileSync(targetPath, content, { encoding: 'utf8', mode: 0o600 });
+}
 
 // Clientes SSE conectados para actualizaciones en tiempo real
 const sseClients = new Set();
@@ -371,9 +390,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // Permitir cargar la pagina de login y su CSS sin sesion
+    // Permitir cargar la pagina de login, su JS y CSS sin sesion
     const isPublicAsset =
       pathname === '/login.html' ||
+      pathname === '/login.js' ||
       pathname === '/styles.css' ||
       pathname === '/favicon.ico';
 
@@ -757,6 +777,81 @@ const server = http.createServer(async (req, res) => {
       });
       broadcastEvent('log', { level: 'ok', message: `Orden ${orderId} (${symbol}) cancelada.` });
       return sendJson(res, 200, canceled);
+    }
+
+    // --- Seguridad: Estado, 2FA con QR local y cambio de contraseña ---
+    if (req.method === 'GET' && pathname === '/api/security/status') {
+      return sendJson(res, 200, {
+        authEnabled: config.authEnabled,
+        username: config.authUsername,
+        totpEnabled: Boolean(config.authTotpSecret),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/security/2fa/setup') {
+      if (!config.authEnabled) {
+        return sendJson(res, 400, { error: 'La autenticación remota no está activa en este entorno.' });
+      }
+      const secret = auth.generateTotpSecret();
+      const label = encodeURIComponent(`BotBinance:${config.authUsername}`);
+      const otpauthUri = `otpauth://totp/${label}?secret=${secret}&issuer=BotBinance`;
+      const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+        width: 220,
+        margin: 2,
+        color: { dark: '#101828', light: '#ffffff' },
+      });
+      pendingTotpSetup = { secret, createdAt: Date.now() };
+      return sendJson(res, 200, { secret, otpauthUri, qrDataUrl });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/security/2fa/verify') {
+      if (!pendingTotpSetup || Date.now() - pendingTotpSetup.createdAt > 10 * 60 * 1000) {
+        return sendJson(res, 400, { error: 'Genera primero el código QR (expira en 10 min).' });
+      }
+      const body = await readJsonBody(req);
+      const code = String(body.code || '').trim();
+      if (!auth.verifyTotp(pendingTotpSetup.secret, code)) {
+        return sendJson(res, 400, { error: 'Código de 6 dígitos inválido. Verifica la hora de tu teléfono.' });
+      }
+      const secret = pendingTotpSetup.secret;
+      pendingTotpSetup = null;
+      config.authTotpSecret = secret;
+      updateEnvFile('AUTH_TOTP_SECRET', secret);
+      auth.appendAudit('2FA_ENABLED', auth.getClientIp(req), config.authUsername, 'Activado mediante QR');
+      return sendJson(res, 200, { ok: true, totpEnabled: true });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/security/2fa/disable') {
+      const body = await readJsonBody(req);
+      if (!auth.verifyPassword(body.password, config.authPasswordHash)) {
+        return sendJson(res, 400, { error: 'Contraseña actual incorrecta.' });
+      }
+      if (config.authTotpSecret && !auth.verifyTotp(config.authTotpSecret, body.code)) {
+        return sendJson(res, 400, { error: 'Código 2FA actual inválido.' });
+      }
+      config.authTotpSecret = '';
+      updateEnvFile('AUTH_TOTP_SECRET', '');
+      auth.appendAudit('2FA_DISABLED', auth.getClientIp(req), config.authUsername);
+      return sendJson(res, 200, { ok: true, totpEnabled: false });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/security/password') {
+      const body = await readJsonBody(req);
+      if (!config.authEnabled) {
+        return sendJson(res, 400, { error: 'La autenticación no está activa.' });
+      }
+      if (!auth.verifyPassword(body.currentPassword, config.authPasswordHash)) {
+        return sendJson(res, 400, { error: 'Contraseña actual incorrecta.' });
+      }
+      const nextPass = String(body.newPassword || '');
+      if (nextPass.length < 10) {
+        return sendJson(res, 400, { error: 'La nueva contraseña debe tener al menos 10 caracteres.' });
+      }
+      const newHash = auth.hashPassword(nextPass);
+      config.authPasswordHash = newHash;
+      updateEnvFile('AUTH_PASSWORD_HASH', newHash);
+      auth.appendAudit('PASSWORD_CHANGED', auth.getClientIp(req), config.authUsername);
+      return sendJson(res, 200, { ok: true });
     }
 
     // --- Toggle Kill Switch ---

@@ -200,6 +200,8 @@
 
     const logoutBtn = $('btn-logout');
     if (logoutBtn) logoutBtn.classList.toggle('hidden', !s.authEnabled);
+    const secBtn = $('btn-security');
+    if (secBtn) secBtn.classList.toggle('hidden', !s.authEnabled);
   }
 
   function renderBalances() {
@@ -1137,6 +1139,110 @@
   $('filter-bt-pair')?.addEventListener('input', renderBitacora);
   $('filter-bt-status')?.addEventListener('change', renderBitacora);
   $('btn-refresh').addEventListener('click', refreshAll);
+
+  // Modal de Seguridad / 2FA con QR
+  function setSecFeedback(msg, type = 'ok') {
+    const el = $('sec-feedback');
+    el.className = `alert alert-${type}`;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  async function refreshSecurityModal() {
+    $('sec-feedback').classList.add('hidden');
+    $('sec-qr-box').classList.add('hidden');
+    const st = await api('/api/security/status');
+    const badge = $('sec-2fa-badge');
+    badge.textContent = st.totpEnabled ? '2FA ACTIVO' : '2FA INACTIVO';
+    badge.className = `badge ${st.totpEnabled ? 'badge-green' : 'badge-warn'}`;
+    $('sec-2fa-off-area').classList.toggle('hidden', st.totpEnabled);
+    $('sec-2fa-on-area').classList.toggle('hidden', !st.totpEnabled);
+  }
+
+  $('btn-security')?.addEventListener('click', async () => {
+    $('security-modal').classList.remove('hidden');
+    try {
+      await refreshSecurityModal();
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    }
+  });
+
+  $('sec-close')?.addEventListener('click', () => {
+    $('security-modal').classList.add('hidden');
+  });
+
+  $('btn-sec-gen-qr')?.addEventListener('click', async () => {
+    const btn = $('btn-sec-gen-qr');
+    btn.disabled = true;
+    try {
+      const data = await api('/api/security/2fa/setup', { method: 'POST', body: JSON.stringify({}) });
+      $('sec-qr-img').src = data.qrDataUrl;
+      $('sec-qr-secret').textContent = data.secret;
+      $('sec-2fa-code').value = '';
+      $('sec-qr-box').classList.remove('hidden');
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-sec-verify-2fa')?.addEventListener('click', async () => {
+    const code = $('sec-2fa-code').value.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setSecFeedback('Ingresa el código de 6 dígitos de tu app.', 'warn');
+      return;
+    }
+    try {
+      await api('/api/security/2fa/verify', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      });
+      await refreshSecurityModal();
+      setSecFeedback('¡2FA activado correctamente! Se pedirá en tu próximo inicio de sesión.', 'ok');
+      showToast('2FA activado con éxito.', 'ok');
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    }
+  });
+
+  $('btn-sec-disable-2fa')?.addEventListener('click', async () => {
+    try {
+      await api('/api/security/2fa/disable', {
+        method: 'POST',
+        body: JSON.stringify({
+          password: $('sec-dis-pass').value,
+          code: $('sec-dis-code').value.trim(),
+        }),
+      });
+      $('sec-dis-pass').value = '';
+      $('sec-dis-code').value = '';
+      await refreshSecurityModal();
+      setSecFeedback('2FA desactivado.', 'warn');
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    }
+  });
+
+  $('sec-pass-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      await api('/api/security/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: $('sec-cur-pass').value,
+          newPassword: $('sec-new-pass').value,
+        }),
+      });
+      $('sec-cur-pass').value = '';
+      $('sec-new-pass').value = '';
+      setSecFeedback('Contraseña actualizada correctamente.', 'ok');
+      showToast('Contraseña actualizada.', 'ok');
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    }
+  });
   $('btn-logout')?.addEventListener('click', async () => {
     try {
       await api('/api/logout', { method: 'POST', body: JSON.stringify({}) });

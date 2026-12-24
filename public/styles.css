@@ -1441,6 +1441,45 @@ tbody tr:hover { background: #f9fafb; }
   line-height: 1.45;
 }
 
+/* Secciones del modal de Seguridad / 2FA QR */
+.sec-section {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 13px;
+  margin-top: 12px;
+}
+
+.sec-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.sec-qr-box {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.sec-qr-box img {
+  display: block;
+  margin: 0 auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.sec-verify-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 /* Responsive: Tabletas y celulares */
 @media (max-width: 1100px) {
   .guide-bar,

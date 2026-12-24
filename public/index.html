@@ -36,6 +36,7 @@
           <span id="btn-stream-label">Stream: Off</span>
         </button>
         <button id="btn-refresh" class="btn btn-outline btn-sm tip-bottom tip-right" type="button" data-tip="Vuelve a consultar saldos, órdenes abiertas y bitácora CSV desde Binance.">Actualizar</button>
+        <button id="btn-security" class="btn btn-outline btn-sm tip-bottom tip-right hidden" type="button" data-tip="Configura 2FA mediante código QR y cambia tu contraseña de acceso.">Seguridad</button>
         <button id="btn-logout" class="btn btn-danger-outline btn-sm tip-bottom tip-right hidden" type="button" data-tip="Cierra tu sesión actual de forma segura e invalida la cookie.">Salir</button>
       </div>
     </header>
@@ -405,6 +406,60 @@
 
   <!-- Contenedor de notificaciones Toast -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Modal de Seguridad (2FA con QR + Cambio de contraseña) -->
+  <div id="security-modal" class="modal-backdrop hidden">
+    <div class="modal" style="border-top-color: #101828; max-width: 490px; max-height: 92vh; overflow-y: auto;">
+      <div class="panel-header" style="margin-bottom: 10px;">
+        <h3 style="margin: 0;">Seguridad de la cuenta</h3>
+        <button id="sec-close" class="btn btn-outline btn-sm" type="button">Cerrar</button>
+      </div>
+
+      <div class="sec-section">
+        <div class="sec-row">
+          <div>
+            <strong>Autenticación en 2 pasos (2FA)</strong>
+            <p class="subtitle">Protege tu acceso con Google Authenticator o Authy.</p>
+          </div>
+          <span id="sec-2fa-badge" class="badge badge-neutral">—</span>
+        </div>
+
+        <div id="sec-2fa-off-area" class="hidden" style="margin-top: 10px;">
+          <button id="btn-sec-gen-qr" class="btn btn-secondary btn-sm" type="button">Generar código QR</button>
+
+          <div id="sec-qr-box" class="sec-qr-box hidden">
+            <img id="sec-qr-img" alt="Código QR 2FA" width="210" height="210" />
+            <p class="subtitle" style="margin: 8px 0 4px;">1. Escanea este QR con <strong>Google Authenticator</strong> o <strong>Authy</strong>.</p>
+            <p class="subtitle mono" style="font-size: 11px; word-break: break-all;">Clave manual: <strong id="sec-qr-secret"></strong></p>
+            <div class="sec-verify-row">
+              <input id="sec-2fa-code" type="text" inputmode="numeric" maxlength="6" placeholder="Código de 6 dígitos" class="mono" />
+              <button id="btn-sec-verify-2fa" class="btn btn-primary btn-sm" type="button">Activar 2FA</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="sec-2fa-on-area" class="hidden" style="margin-top: 10px;">
+          <p class="subtitle" style="margin-bottom: 8px;">Para desactivar el 2FA ingresa tu contraseña actual y un código de tu app.</p>
+          <div class="field-row">
+            <input id="sec-dis-pass" type="password" placeholder="Contraseña actual" />
+            <input id="sec-dis-code" type="text" inputmode="numeric" maxlength="6" placeholder="Código 2FA" class="mono" />
+          </div>
+          <button id="btn-sec-disable-2fa" class="btn btn-danger-outline btn-sm" type="button" style="margin-top: 8px;">Desactivar 2FA</button>
+        </div>
+      </div>
+
+      <div class="sec-section">
+        <strong>Cambiar contraseña</strong>
+        <form id="sec-pass-form" class="form" style="margin-top: 8px;">
+          <input id="sec-cur-pass" type="password" placeholder="Contraseña actual" required />
+          <input id="sec-new-pass" type="password" placeholder="Nueva contraseña (mín. 10 caracteres)" minlength="10" required />
+          <button type="submit" class="btn btn-primary btn-sm">Guardar nueva contraseña</button>
+        </form>
+      </div>
+
+      <div id="sec-feedback" class="alert hidden"></div>
+    </div>
+  </div>
 
   <!-- Modal de confirmacion -->
   <div id="confirm-modal" class="modal-backdrop hidden">
