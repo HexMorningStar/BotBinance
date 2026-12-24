@@ -1,8 +1,7 @@
 /**
- * Formateador y programador de reportes para Telegram:
+ * Formateador de reportes para Telegram con formato HTML, colores semanticos y emojis:
  *  - Estado de posiciones abiertas (entrada, actual, %, PnL neto, TP/SL aprox.)
  *  - Viabilidad / Contexto de entrada de pares vigilados (score, RSI, ATR%, SL sugerido)
- *  - Aviso unico cuando una posicion cruza por encima de Break-even
  */
 const config = require('./config');
 const exchange = require('./exchange');
@@ -20,40 +19,43 @@ function formatPrice(val) {
 function buildPositionsText(items) {
   const positions = (items || []).filter((i) => i.kind === 'POSITION');
   if (positions.length === 0) {
-    return 'Posiciones abiertas: ninguna.';
+    return '📭 <b>Posiciones abiertas:</b> ninguna por ahora.';
   }
 
   let totalNet = 0;
-  const lines = [`Posiciones abiertas (${positions.length}):`];
+  const lines = [`📌 <b>Posiciones abiertas (${positions.length})</b>`];
 
   for (const p of positions) {
     const net = Number.isFinite(p.unrealizedPnlNet) ? p.unrealizedPnlNet : 0;
     totalNet += net;
-    const pct = Number.isFinite(p.diffPct) ? `${p.diffPct >= 0 ? '+' : ''}${p.diffPct.toFixed(2)}%` : '—';
-    const estado =
-      p.stateLabel === 'EN_GANANCIA'
-        ? 'EN GANANCIA'
-        : p.stateLabel === 'CUBRIENDO_COMISION'
-          ? 'CUBRIENDO COMISION'
-          : p.stateLabel === 'EN_PERDIDA'
-            ? 'EN PERDIDA'
-            : p.stateLabel;
+    const pct = Number.isFinite(p.diffPct)
+      ? `${p.diffPct >= 0 ? '+' : ''}${p.diffPct.toFixed(2)}%`
+      : '—';
 
+    let badge = '⚪ <b>PROTEGIDA</b>';
+    if (p.stateLabel === 'EN_GANANCIA') badge = '🟢 <b>EN GANANCIA</b>';
+    else if (p.stateLabel === 'CUBRIENDO_COMISION') badge = '🟡 <b>CUBRIENDO COMISIÓN</b>';
+    else if (p.stateLabel === 'EN_PERDIDA') badge = '🔴 <b>EN PÉRDIDA</b>';
+
+    const netEmoji = net >= 0 ? '📈' : '📉';
     lines.push(
-      `• ${p.symbol} [${estado}] ${pct} | Neto: ${net >= 0 ? '+' : ''}$${net.toFixed(4)}` +
-        `\n  Entrada: ${formatPrice(p.entryPrice)} | Actual: ${formatPrice(p.currentPrice)}` +
-        (p.breakEvenPrice ? `\n  BE: ${formatPrice(p.breakEvenPrice)}` : '') +
-        (p.tpPrice ? ` | TP: ${formatPrice(p.tpPrice)} (+$${Number(p.projectedTpNet || 0).toFixed(4)})` : '') +
-        (p.slStopPrice ? ` | SL: ${formatPrice(p.slStopPrice)} ($${Number(p.projectedSlNet || 0).toFixed(4)})` : '')
+      `\n<b>${notifier.escapeHtml(p.symbol)}</b> · ${badge}\n` +
+        `${netEmoji} <b>${pct}</b> · Neto est.: <b>${net >= 0 ? '+' : ''}$${net.toFixed(4)} USDT</b>\n` +
+        `🔹 Entrada: <code>${formatPrice(p.entryPrice)}</code>\n` +
+        `⏱ Actual:  <code>${formatPrice(p.currentPrice)}</code>` +
+        (p.breakEvenPrice ? `\n⚖️ Break-even: <code>${formatPrice(p.breakEvenPrice)}</code>` : '') +
+        (p.tpPrice ? `\n🎯 TP: <code>${formatPrice(p.tpPrice)}</code> (<b>+$${Number(p.projectedTpNet || 0).toFixed(4)}</b>)` : '') +
+        (p.slStopPrice ? `\n🛡️ SL: <code>${formatPrice(p.slStopPrice)}</code> (<b>$${Number(p.projectedSlNet || 0).toFixed(4)}</b>)` : '')
     );
   }
 
-  lines.push(`PnL neto flotante total: ${totalNet >= 0 ? '+' : ''}$${totalNet.toFixed(4)} USDT`);
+  const totalEmoji = totalNet >= 0 ? '💚' : '💔';
+  lines.push(`\n${totalEmoji} <b>PnL neto flotante total:</b> <code>${totalNet >= 0 ? '+' : ''}$${totalNet.toFixed(4)} USDT</code>`);
   return lines.join('\n');
 }
 
 async function buildViabilityText(symbols = config.telegramWatchSymbols, interval = '15m') {
-  const lines = [`Contexto de entrada (${interval}, solo informativo):`];
+  const lines = [`📊 <b>Contexto de entrada (${interval})</b>`];
 
   for (const raw of symbols) {
     const symbol = String(raw).trim().toUpperCase();
@@ -70,10 +72,23 @@ async function buildViabilityText(symbols = config.telegramWatchSymbols, interva
         htfCandles: htfCandles || candles,
       });
       if (!ctx.available) continue;
+
+      let toneEmoji = '⚪';
+      if (ctx.statusTone === 'ok') toneEmoji = '🟢';
+      else if (ctx.statusTone === 'warn') toneEmoji = '🟡';
+      else if (ctx.statusTone === 'err') toneEmoji = '🔴';
+
+      const trendEmoji =
+        ctx.metrics.htfTrend === 'Alcista'
+          ? '📈'
+          : ctx.metrics.htfTrend === 'Bajista'
+            ? '📉'
+            : '➡️';
+
       lines.push(
-        `• ${symbol}: ${ctx.statusLabel} (${ctx.score}/100) | RSI ${ctx.metrics.rsi14 ?? '—'} | ` +
-          `ATR ${ctx.metrics.atrPct}% | Tend 1h: ${ctx.metrics.htfTrend} | ` +
-          `SL sug.: ${ctx.suggestion.slTriggerPct}%/${ctx.suggestion.slLimitPct}%`
+        `\n${toneEmoji} <b>${symbol}</b> — <b>${notifier.escapeHtml(ctx.statusLabel)}</b> (<code>${ctx.score}/100</code>)\n` +
+          `   RSI: <code>${ctx.metrics.rsi14 ?? '—'}</code> · ATR: <code>${ctx.metrics.atrPct}%</code> · ${trendEmoji} 1h: <b>${ctx.metrics.htfTrend}</b>\n` +
+          `   💡 SL sug.: <code>${ctx.suggestion.slTriggerPct}% / ${ctx.suggestion.slLimitPct}%</code>`
       );
     } catch (_) {
       // omite si un par falla
@@ -83,12 +98,16 @@ async function buildViabilityText(symbols = config.telegramWatchSymbols, interva
   return lines.join('\n');
 }
 
-async function sendFullReport(trackerItems, reason = 'Reporte periodico') {
+async function sendFullReport(trackerItems, reason = 'Reporte periódico') {
   if (!config.hasTelegram()) return false;
   const posText = buildPositionsText(trackerItems);
   const viaText = await buildViabilityText();
-  const detail = `${posText}\n\n${viaText}\n\nNota: solo informacion, no ejecuta ordenes.`;
-  return notifier.enviarAlerta(reason, detail);
+  const detail =
+    `${posText}\n\n` +
+    `━━━━━━━━━━━━━━━━━━\n\n` +
+    `${viaText}\n\n` +
+    `ℹ️ <i>Solo informativo · toda entrada tiene riesgo y tú decides.</i>`;
+  return notifier.enviarAlerta(`📬 ${reason}`, detail, { rawHtml: true });
 }
 
 module.exports = {
