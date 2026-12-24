@@ -40,26 +40,33 @@ class UserDataStream {
       const now = Date.now();
       const lastTs = Number(db.getState('last_reconciled_ts', '0')) || (now - 6 * 3600 * 1000);
 
-      // Revisa ordenes STOP_LOSS_LIMIT que ya se dispararon (isWorking === false) para alerta de gap > 45s
+      // Revisa ordenes STOP_LOSS_LIMIT que ya se dispararon (isWorking === true) para alerta de gap > 45s
+      // Nota Binance Spot API: isWorking=false => esperando stopPrice; isWorking=true => activada en el libro.
+      const activeStopIds = new Set();
       for (const o of openOrders || []) {
-        if (o.type === 'STOP_LOSS_LIMIT' && o.isWorking === false && o.status === 'NEW') {
+        if (o.type === 'STOP_LOSS_LIMIT' && o.isWorking === true && (o.status === 'NEW' || o.status === 'PARTIALLY_FILLED')) {
+          activeStopIds.add(o.orderId);
           const existing = this.triggeredStops.get(o.orderId);
           if (!existing) {
             this.triggeredStops.set(o.orderId, {
               symbol: o.symbol,
-              triggeredAt: o.updateTime || now,
+              triggeredAt: now,
               alerted: false,
             });
           } else if (!existing.alerted && now - existing.triggeredAt >= 45000) {
             existing.alerted = true;
             await notifier.enviarAlerta(
               `🚨 URGENTE: SL activado sin llenarse (${o.symbol})`,
-              `La orden STOP_LOSS_LIMIT #${o.orderId} lleva más de 45s en el libro sin ejecutarse (posible salto rápido / gap).\n` +
+              `La orden STOP_LOSS_LIMIT #${o.orderId} lleva más de 45s activada en el libro sin ejecutarse (posible salto rápido / gap).\n` +
                 `Revisa el Tracker y valora ejecutar <b>Vender Emerg.</b> (cierre a mercado).`,
               { rawHtml: true }
             );
           }
         }
+      }
+      // Limpiar stops ya cerrados/cancelados del mapa de seguimiento
+      for (const oid of this.triggeredStops.keys()) {
+        if (!activeStopIds.has(oid)) this.triggeredStops.delete(oid);
       }
 
       // Reconciliar trades recientes por par vigilado/abierto desde lastTs
