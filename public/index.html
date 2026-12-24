@@ -159,12 +159,15 @@
             </div>
           </div>
 
-          <!-- Grid principal: Ticket + Grafico TradingView LIVE -->
-          <div class="main-grid">
-            <section class="panel ticket-panel">
+          <!-- Grid principal: Modo vigilancia (grafica ancha) + Ticket desplegable -->
+          <div id="main-grid" class="main-grid ticket-hidden">
+            <section id="ticket-panel" class="panel ticket-panel">
               <div class="panel-header">
                 <h2>Nueva operación</h2>
-                <span class="pill" data-tip="El bot nunca entra solo: solo ejecuta cuando tú pulsas Ejecutar y confirmas.">Manual</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="pill" data-tip="El bot nunca entra solo: solo ejecuta cuando tú pulsas Ejecutar y confirmas.">Manual</span>
+                  <button id="btn-ticket-close" class="btn btn-outline btn-sm" type="button" title="Ocultar formulario para ampliar el gráfico">×</button>
+                </div>
               </div>
 
               <form id="order-form" class="form">
@@ -293,6 +296,12 @@
                   <span id="chart-change" class="chart-change mono">—</span>
                 </div>
                 <div class="chart-controls">
+                  <div class="quick-pairs" id="chart-quick-pairs">
+                    <button type="button" class="qp-btn active" data-symbol="BTCUSDT">BTC</button>
+                    <button type="button" class="qp-btn" data-symbol="ETHUSDT">ETH</button>
+                    <button type="button" class="qp-btn" data-symbol="SOLUSDT">SOL</button>
+                    <button type="button" class="qp-btn" data-symbol="BNBUSDT">BNB</button>
+                  </div>
                   <div class="tf-group" id="tf-group">
                     <button type="button" class="tf-btn" data-tf="1m">1m</button>
                     <button type="button" class="tf-btn" data-tf="5m">5m</button>
@@ -301,8 +310,10 @@
                     <button type="button" class="tf-btn" data-tf="4h">4h</button>
                     <button type="button" class="tf-btn" data-tf="1d">1d</button>
                   </div>
-                  <button id="btn-chart-fit" class="btn btn-outline btn-sm" type="button" data-tip="Ajusta el zoom para ver todas las velas cargadas.">Ajustar</button>
-                  <button id="btn-chart-refresh" class="btn btn-outline btn-sm" type="button" data-tip="Recargar histórico y reconectar stream LIVE.">↻</button>
+                  <button id="btn-toggle-ema" class="btn btn-outline btn-sm ema-on" type="button" title="Mostrar u ocultar medias EMA 20 y EMA 50 como referencia visual.">EMA</button>
+                  <button id="btn-chart-fit" class="btn btn-outline btn-sm" type="button" title="Restablecer vista ideal de velas.">Ajustar</button>
+                  <button id="btn-chart-refresh" class="btn btn-outline btn-sm" type="button" title="Recargar histórico y reconectar stream LIVE.">↻</button>
+                  <button id="btn-toggle-ticket" class="btn btn-primary btn-sm" type="button" title="Mostrar u ocultar el formulario de nueva operación.">+ Nueva operación</button>
                 </div>
               </div>
 
@@ -312,11 +323,13 @@
               </div>
 
               <div class="chart-legend">
+                <span class="legend-item"><i class="swatch" style="background:#eab308;"></i>EMA 20</span>
+                <span class="legend-item"><i class="swatch" style="background:#0d0d0d;"></i>EMA 50</span>
                 <span class="legend-item"><i class="swatch sw-blue"></i>Compra LIMIT</span>
                 <span class="legend-item"><i class="swatch sw-silver"></i>Break-even</span>
                 <span class="legend-item"><i class="swatch sw-green"></i>Take Profit</span>
                 <span class="legend-item"><i class="swatch sw-red"></i>Stop Loss</span>
-                <span class="muted" style="margin-left: auto;">Solo referencia visual · sin señales automáticas</span>
+                <span class="muted" style="margin-left: auto;">Modo vigilancia · sin señales automáticas</span>
               </div>
 
               <!-- Contexto informativo de entrada basado en velas historicas (ATR, RSI, rango, tendencia) -->

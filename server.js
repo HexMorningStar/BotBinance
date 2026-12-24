@@ -37,7 +37,8 @@ if (!fs.existsSync(DATA_DIR)) {
 function getKlinesCachePath(symbol, interval) {
   const safeSym = String(symbol).replace(/[^A-Z0-9]/gi, '').toUpperCase();
   const safeTf = String(interval).replace(/[^a-z0-9]/gi, '');
-  return path.join(DATA_DIR, `klines_${safeSym}_${safeTf}.json`);
+  const envTag = config.useTestnet ? 'test' : 'prod';
+  return path.join(DATA_DIR, `klines_${envTag}_${safeSym}_${safeTf}.json`);
 }
 
 function mergeAndSaveKlines(symbol, interval, freshCandles, maxCandles = 1000) {

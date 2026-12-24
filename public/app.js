@@ -41,6 +41,10 @@
     tvChart: null,
     candleSeries: null,
     volumeSeries: null,
+    ema20Series: null,
+    ema50Series: null,
+    showEma: localStorage.getItem('bot_show_ema') !== '0',
+    lastCandleCount: 0,
     priceLines: [],
     klineWs: null,
     klineReconnectTimer: null,
@@ -750,12 +754,15 @@
       },
       rightPriceScale: {
         borderColor: '#e4e7ec',
-        scaleMargins: { top: 0.1, bottom: 0.24 },
+        scaleMargins: { top: 0.12, bottom: 0.22 },
       },
       timeScale: {
         borderColor: '#e4e7ec',
         timeVisible: true,
         secondsVisible: false,
+        rightOffset: 8,
+        barSpacing: 9,
+        minBarSpacing: 3,
       },
     });
 
@@ -771,9 +778,26 @@
     const volumeSeries = chart.addSeries(LWC.HistogramSeries, {
       priceFormat: { type: 'volume' },
       priceScaleId: '',
+      lastValueVisible: false,
+      priceLineVisible: false,
     });
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
+      scaleMargins: { top: 0.84, bottom: 0 },
+    });
+
+    const ema20Series = chart.addSeries(LWC.LineSeries, {
+      color: '#eab308',
+      lineWidth: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const ema50Series = chart.addSeries(LWC.LineSeries, {
+      color: '#0d0d0d',
+      lineWidth: 1.5,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
     });
 
     const ohlcTip = $('chart-ohlc');
@@ -812,6 +836,38 @@
     state.tvChart = chart;
     state.candleSeries = candleSeries;
     state.volumeSeries = volumeSeries;
+    state.ema20Series = ema20Series;
+    state.ema50Series = ema50Series;
+  }
+
+  function computeEmaSeries(candles, period) {
+    if (!candles || candles.length < period) return [];
+    const k = 2 / (period + 1);
+    let ema = 0;
+    for (let i = 0; i < period; i += 1) ema += candles[i].close;
+    ema /= period;
+    const out = [{ time: candles[period - 1].time, value: Number(ema.toFixed(6)) }];
+    for (let i = period; i < candles.length; i += 1) {
+      ema = candles[i].close * k + ema * (1 - k);
+      out.push({ time: candles[i].time, value: Number(ema.toFixed(6)) });
+    }
+    return out;
+  }
+
+  function setIdealChartView() {
+    if (!state.tvChart || !state.lastCandleCount) return;
+    const total = state.lastCandleCount;
+    const visible = Math.min(total, 95);
+    state.tvChart.timeScale().setVisibleLogicalRange({
+      from: Math.max(0, total - visible),
+      to: total + 6,
+    });
+  }
+
+  function syncQuickPairButtons(symbol) {
+    document.querySelectorAll('.qp-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.symbol === symbol);
+    });
   }
 
   function updateHeaderPrice(lastClose) {
@@ -957,21 +1013,19 @@
 
         state.candleSeries.setData(candles);
         state.volumeSeries.setData(volumes);
+        state.lastCandleCount = candles.length;
+        if (state.ema20Series && state.ema50Series) {
+          state.ema20Series.setData(state.showEma ? computeEmaSeries(candles, 20) : []);
+          state.ema50Series.setData(state.showEma ? computeEmaSeries(candles, 50) : []);
+        }
         state.firstOpenPrice = candles[0].open;
         updateHeaderPrice(candles[candles.length - 1].close);
+        syncQuickPairButtons(symbol);
         drawChart();
 
         if (!options.keepRange) {
-          if (!state.hasRestoredRange && state.savedVisibleRange && state.savedVisibleRange.from && state.savedVisibleRange.to) {
-            try {
-              state.tvChart.timeScale().setVisibleRange(state.savedVisibleRange);
-            } catch (_) {
-              state.tvChart.timeScale().fitContent();
-            }
-            state.hasRestoredRange = true;
-          } else {
-            state.tvChart.timeScale().fitContent();
-          }
+          setIdealChartView();
+          state.hasRestoredRange = true;
         }
       }
       if (!options.skipWs) {
@@ -1307,7 +1361,51 @@
     handlePreview();
   });
   $('btn-chart-fit').addEventListener('click', () => {
-    if (state.tvChart) state.tvChart.timeScale().fitContent();
+    setIdealChartView();
+  });
+
+  // Toggle EMA 20 / 50
+  function applyEmaBtn() {
+    const btn = $('btn-toggle-ema');
+    if (btn) btn.classList.toggle('ema-on', state.showEma);
+  }
+  applyEmaBtn();
+  $('btn-toggle-ema')?.addEventListener('click', () => {
+    state.showEma = !state.showEma;
+    localStorage.setItem('bot_show_ema', state.showEma ? '1' : '0');
+    applyEmaBtn();
+    loadCandles({ keepRange: true, skipWs: true });
+  });
+
+  // Quick pairs en el header del grafico
+  document.querySelectorAll('.qp-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sym = btn.dataset.symbol;
+      $('input-symbol').value = sym;
+      state.chartSymbol = sym;
+      syncQuickPairButtons(sym);
+      updateDynamicCta();
+      loadCandles();
+    });
+  });
+
+  // Mostrar / ocultar ticket (modo vigilancia)
+  function applyTicketVisibility(visible) {
+    const grid = $('main-grid');
+    const btn = $('btn-toggle-ticket');
+    if (!grid) return;
+    grid.classList.toggle('ticket-hidden', !visible);
+    if (btn) btn.textContent = visible ? 'Ocultar ticket' : '+ Nueva operación';
+    localStorage.setItem('bot_ticket_open', visible ? '1' : '0');
+    setTimeout(() => setIdealChartView(), 120);
+  }
+  applyTicketVisibility(localStorage.getItem('bot_ticket_open') === '1');
+  $('btn-toggle-ticket')?.addEventListener('click', () => {
+    const isHidden = $('main-grid')?.classList.contains('ticket-hidden');
+    applyTicketVisibility(Boolean(isHidden));
+  });
+  $('btn-ticket-close')?.addEventListener('click', () => {
+    applyTicketVisibility(false);
   });
 
   $('input-symbol').addEventListener('change', () => {
