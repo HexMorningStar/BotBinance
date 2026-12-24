@@ -1107,6 +1107,13 @@ server.listen(PORT, HOST, () => {
     console.warn(' ADVERTENCIA CRITICA: HOST=0.0.0.0 sin AUTH_ENABLED=true! NO expongas este puerto a internet.');
   }
   console.log('============================================================\n');
+
+  // Auto-iniciar User Data Stream si hay credenciales y Telegram activo (para alertas TP/SL al instante)
+  if (config.hasCredentials() && config.hasTelegram()) {
+    stream.start().catch((err) => {
+      logger.warn(`No se pudo auto-iniciar User Data Stream: ${err.message}`);
+    });
+  }
 });
 
 async function shutdown(signal) {

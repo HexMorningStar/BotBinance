@@ -10,6 +10,7 @@ const WebSocket = require('ws');
 const config = require('./config');
 const exchange = require('./exchange');
 const logger = require('./logger');
+const notifier = require('./notifier');
 
 class UserDataStream {
   constructor() {
@@ -282,6 +283,50 @@ class UserDataStream {
       const commission = event.n || '0';
       const commissionAsset = event.N || '';
       const isOco = Number(event.g || -1) > 0;
+      const isSellFill = side === 'SELL' && execStatus === 'FILLED';
+      let pnlEstimado = '';
+
+      if (isSellFill && cumQuote > 0) {
+        const csvRows = logger.leerUltimasFilas(500).reverse();
+        const buyRow = csvRows.find(
+          (r) =>
+            String(r.par).toUpperCase() === symbol &&
+            String(r.lado).toUpperCase() === 'BUY' &&
+            ['FILLED', 'PARTIALLY_FILLED'].includes(String(r.estado).toUpperCase()) &&
+            Number(r.precio) > 0
+        );
+        const execQtyTotal = Number(event.z || lastQty || 0);
+        if (buyRow && execQtyTotal > 0) {
+          const entryPrice = Number(buyRow.precio);
+          const feeRate = Number(config.estimatedFeePct || 0.1) / 100;
+          const entryNotional = entryPrice * execQtyTotal;
+          const grossPnl = cumQuote - entryNotional;
+          const estFees = (entryNotional + cumQuote) * feeRate;
+          const netPnl = grossPnl - estFees;
+          const pct = entryNotional > 0 ? (netPnl / entryNotional) * 100 : 0;
+          pnlEstimado = `${netPnl >= 0 ? '+' : ''}${netPnl.toFixed(4)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+
+          const isTp = orderType === 'LIMIT_MAKER' || (orderType === 'LIMIT' && netPnl >= 0);
+          const isSl = orderType === 'STOP_LOSS_LIMIT' || orderType === 'STOP_LOSS';
+          const title = isTp
+            ? `🎯 Take Profit ejecutado: ${symbol}`
+            : isSl
+              ? `🛡️ Stop Loss ejecutado: ${symbol}`
+              : `✅ Venta ejecutada: ${symbol}`;
+          const resEmoji = netPnl >= 0 ? '🟢' : '🔴';
+
+          notifier.enviarAlerta(
+            title,
+            `${resEmoji} Resultado neto est.: <b>${netPnl >= 0 ? '+' : ''}$${netPnl.toFixed(4)} USDT</b> (<b>${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</b>)\n` +
+              `🔹 Entrada: <code>${entryPrice}</code>\n` +
+              `⏱ Salida: <code>${lastPrice > 0 ? lastPrice : (cumQuote / execQtyTotal).toFixed(4)}</code>\n` +
+              `📦 Cantidad: <code>${execQtyTotal}</code>\n` +
+              `💰 Total recibido: <code>$${cumQuote.toFixed(4)} USDT</code>\n` +
+              `🧾 Bruto: <code>${grossPnl >= 0 ? '+' : ''}$${grossPnl.toFixed(4)}</code> · Fee est.: <code>-$${estFees.toFixed(4)}</code>`,
+            { rawHtml: true }
+          ).catch(() => {});
+        }
+      }
 
       logger.registrarEvento({
         par: symbol,
@@ -294,6 +339,7 @@ class UserDataStream {
         comision: commission,
         activo_comision: commissionAsset,
         estado: execStatus,
+        pnl_estimado: pnlEstimado,
         nota: `WS executionReport (${event.x || execStatus})`,
       });
     } else if (event.e === 'listStatus') {
