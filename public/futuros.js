@@ -8,6 +8,9 @@
     side: 'LONG',
     leverage: 2,
     minNotional: 100,
+    stepSize: '0.001',
+    lastPrice: 0,
+    lastContext: null,
     lastFundingPct: 0.01,
     chart: null,
     candleSeries: null,
@@ -157,9 +160,13 @@
     ]);
 
     const prem = m.premium || {};
-    state.minNotional = Number((m.filters && m.filters.minNotional) || state.minNotional || 100);
+    state.minNotional = Number((m.filters && m.filters.minNotional) || state.minNotional || 50);
+    state.stepSize = (m.filters && m.filters.stepSize) || state.stepSize || '0.001';
+    state.lastPrice = Number(m.lastPrice || prem.markPrice || 0);
     state.lastFundingPct = Number(prem.lastFundingPct || 0);
+    state.lastContext = ctx && ctx.available ? ctx : null;
     $('fk-funding').textContent = prem.lastFundingPct !== undefined ? `${prem.lastFundingPct >= 0 ? '+' : ''}${prem.lastFundingPct}%` : '—';
+    updateTicketAssistant();
     updateViabilityCalc();
     $('fk-funding').className = `kpi-value mono ${prem.lastFundingPct >= 0.05 ? 'text-amber' : ''}`;
     if (prem.nextFundingTime) {
@@ -373,6 +380,113 @@
     }
   });
 
+  function computeSafeMarginForMinNotional(minNotional, leverage, price, stepSize) {
+    const step = Number(stepSize) || 0.001;
+    const p = Number(price) || 0;
+    const lev = Math.max(1, Number(leverage) || 2);
+    if (p <= 0 || step <= 0) return Math.ceil(minNotional / lev);
+    const minSteps = Math.max(1, Math.ceil((minNotional / p) / step));
+    const exactQty = minSteps * step;
+    const exactNotional = exactQty * p;
+    // Margen redondeado hacia arriba (+1% colchon por movimiento de precio)
+    return Math.ceil((exactNotional / lev) * 1.01);
+  }
+
+  function buildMarketSuggestion() {
+    const ctx = state.lastContext;
+    if (!ctx || !ctx.available) return null;
+    const m = ctx.metrics || {};
+    const atrPct = Number(m.atrPct || 0.6);
+    const funding = Number(state.lastFundingPct || 0);
+
+    // Determinar direccion sugerida por tendencia 3TF y score
+    let side = 'LONG';
+    const curB = m.curTrend === 'Bajista';
+    const htfB = m.htfTrend === 'Bajista';
+    const htf2B = m.htf2Trend === 'Bajista';
+    const bearCount = [curB, htfB, htf2B].filter(Boolean).length;
+    const bullCount = [m.curTrend === 'Alcista', m.htfTrend === 'Alcista', m.htf2Trend === 'Alcista'].filter(Boolean).length;
+
+    let tone = 'neutral';
+    let title = 'Amarillo · Mercado neutral / esperar';
+    let reason = 'Tendencias mixtas. Mantén apalancamiento bajo o espera confirmación.';
+
+    if (ctx.volatilityLevel === 'Alta') {
+      tone = 'warn';
+      side = bearCount > bullCount ? 'SHORT' : 'LONG';
+      title = `Amarillo · Alta volatilidad (${side} cauteloso)`;
+      reason = `ATR alto (${atrPct}%). Se sugiere 1×–2× y SL más amplio para evitar cierres por mechas.`;
+    } else if (bearCount >= 2 && m.rsi14 > 35 && funding >= -0.04) {
+      tone = 'ok';
+      side = 'SHORT';
+      title = `Verde · Tendencia bajista (${bearCount}/3)`;
+      reason = `Mayoría bajista (${m.curTrend}/${m.htfTrend}/${m.htf2Trend}) y RSI ${m.rsi14}. Se sugiere SHORT conservador.`;
+    } else if (ctx.score >= 65 && bullCount >= 2 && m.rsi14 < 70 && funding < 0.05) {
+      tone = 'ok';
+      side = 'LONG';
+      title = `Verde · Favorable LONG (${ctx.score}/100)`;
+      reason = `Confluencia alcista (${bullCount}/3), RSI ${m.rsi14} equilibrado y funding normal (${funding}%).`;
+    } else if (ctx.score <= 38) {
+      tone = 'err';
+      side = bearCount >= bullCount ? 'SHORT' : 'LONG';
+      title = `Rojo · Zona extendida / riesgo (${ctx.score}/100)`;
+      reason = 'Precio extendido o en contra de tendencia. Mejor esperar retroceso antes de entrar.';
+    } else if (Math.abs(funding) >= 0.05) {
+      tone = 'warn';
+      side = funding > 0 ? 'SHORT' : 'LONG';
+      title = `Amarillo · Funding elevado (${funding}%)`;
+      reason = 'El costo por mantener abierta cada 8h está alto. Evita posiciones largas innecesarias.';
+    }
+
+    // SL/TP basados en ATR garantizando R:R >= 1.5 bruto (~1.35 neto con fees)
+    const slPct = Number(Math.max(0.8, Math.min(3.5, atrPct * 1.6)).toFixed(2));
+    const tpPct = Number(Math.max(1.2, Math.min(6.0, slPct * 1.6)).toFixed(2));
+    const maxLev = Number(state.status?.maxLeverage || 3);
+    const leverage = ctx.volatilityLevel === 'Alta' ? 1 : tone === 'ok' ? Math.min(2, maxLev) : Math.min(2, maxLev);
+    const marginUsdt = computeSafeMarginForMinNotional(state.minNotional, leverage, state.lastPrice, state.stepSize);
+
+    return { side, leverage, marginUsdt, tpPct, slPct, tone, title, reason };
+  }
+
+  function updateTicketAssistant() {
+    const s = buildMarketSuggestion();
+    const rDot = $('ft-tl-red');
+    const yDot = $('ft-tl-yellow');
+    const gDot = $('ft-tl-green');
+    const lbl = $('ft-assist-label');
+    const rsn = $('ft-assist-reason');
+    if (!s || !lbl || !rsn) return;
+
+    if (rDot && yDot && gDot) {
+      rDot.classList.toggle('is-active', s.tone === 'err');
+      yDot.classList.toggle('is-active', s.tone === 'neutral' || s.tone === 'warn');
+      gDot.classList.toggle('is-active', s.tone === 'ok');
+    }
+    lbl.textContent = s.title;
+    rsn.textContent = `${s.reason} · Sugerencia: ${s.side} ${s.leverage}× · $${s.marginUsdt} margen · TP +${s.tpPct}% / SL -${s.slPct}%.`;
+  }
+
+  $('ft-btn-assist')?.addEventListener('click', () => {
+    const s = buildMarketSuggestion();
+    if (!s) {
+      showFeedback('Aún se está cargando el análisis de mercado.', 'warn');
+      return;
+    }
+    state.side = s.side;
+    $('btn-side-long').classList.toggle('active', s.side === 'LONG');
+    $('btn-side-short').classList.toggle('active', s.side === 'SHORT');
+    state.leverage = s.leverage;
+    document.querySelectorAll('.lev-btn').forEach((x) => {
+      x.classList.toggle('active', Number(x.dataset.lev) === s.leverage);
+    });
+    $('fut-margin').value = s.marginUsdt;
+    $('fut-tp').value = s.tpPct;
+    $('fut-sl').value = s.slPct;
+    $('fut-btn-exec').textContent = state.status?.dryRun ? `Simular ${s.side}` : `Ejecutar ${s.side}`;
+    showFeedback(`Ticket asistido (${s.title}): ${s.side} ${s.leverage}× · $${s.marginUsdt} · TP +${s.tpPct}% / SL -${s.slPct}%. Revisa antes de confirmar.`, s.tone === 'ok' ? 'ok' : s.tone === 'err' ? 'err' : 'info');
+    doPreview();
+  });
+
   function updateViabilityCalc() {
     const cap = Math.max(1, Number($('fv-capital')?.value || 128));
     const riskPct = Math.max(0.1, Number($('fv-risk-pct')?.value || 1));
@@ -447,13 +561,18 @@
     updateViabilityCalc();
     const v = state.lastViability;
     if (!v) return;
-    $('fut-margin').value = Math.max(5, Math.ceil(v.margin));
+    const safeMargin = Math.max(
+      Math.ceil(v.margin),
+      computeSafeMarginForMinNotional(state.minNotional, v.lev, state.lastPrice, state.stepSize)
+    );
+    $('fut-margin').value = safeMargin;
     $('fut-sl').value = v.slPct;
+    $('fut-tp').value = Number(Math.max(Number($('fut-tp').value || 1.5), v.slPct * 1.5).toFixed(2));
     state.leverage = v.lev;
     document.querySelectorAll('.lev-btn').forEach((x) => {
       x.classList.toggle('active', Number(x.dataset.lev) === v.lev);
     });
-    showFeedback(`Parámetros del estudio aplicados: Margen $${$('fut-margin').value} · ${v.lev}× ISOLATED · SL ${v.slPct}%.`, 'ok');
+    showFeedback(`Parámetros del estudio aplicados (ajustado al stepSize real): Margen $${safeMargin} · ${v.lev}× ISOLATED · TP ${$('fut-tp').value}% / SL ${v.slPct}%.`, 'ok');
     doPreview();
   });
 
