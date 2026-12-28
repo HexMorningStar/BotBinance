@@ -7,10 +7,12 @@
  *  - Proteccion TP/SL con workingType=MARK_PRICE y closePosition=true (evita posiciones fantasma al reves)
  *  - Calculo previo exacto de precio de liquidacion estimado, funding, comisiones y R:R
  */
+const crypto = require('crypto');
 const config = require('./config');
 const db = require('./db');
 const fx = require('./futures-exchange');
 const notifier = require('./notifier');
+const spotExecutor = require('./executor');
 
 let inFlight = false;
 
@@ -109,6 +111,20 @@ async function previewFuturesOrder({
     warnings.push(`Diferencia alta entre Mark Price y Last Price (${markDiffPct}%).`);
   }
 
+  if (isLong) {
+    if (tpPrice <= entryRef) warnings.push('TP inválido para LONG (debe ser mayor a la entrada).');
+    if (slPrice >= entryRef) warnings.push('SL inválido para LONG (debe ser menor a la entrada).');
+    if (slPrice <= liqPrice) warnings.push('Tu SL está por debajo de la liquidación estimada: te liquidaría antes de activarse el SL.');
+  } else {
+    if (tpPrice >= entryRef) warnings.push('TP inválido para SHORT (debe ser menor a la entrada).');
+    if (slPrice <= entryRef) warnings.push('SL inválido para SHORT (debe ser mayor a la entrada).');
+    if (slPrice >= liqPrice) warnings.push('Tu SL está por arriba de la liquidación estimada: te liquidaría antes de activarse el SL.');
+  }
+
+  const priceGeometryOk = isLong
+    ? tpPrice > entryRef && slPrice < entryRef && slPrice > liqPrice
+    : tpPrice < entryRef && slPrice > entryRef && slPrice < liqPrice;
+
   return {
     symbol: pair,
     side: dir,
@@ -138,11 +154,18 @@ async function previewFuturesOrder({
     dryRun: config.futuresDryRun,
     useTestnet: config.futuresUseTestnet,
     warnings,
-    canExecute: actualNotional >= filters.minNotional && qty >= filters.minQty && margin <= config.futuresMaxMarginUsdt,
+    canExecute:
+      priceGeometryOk &&
+      actualNotional >= filters.minNotional &&
+      qty >= filters.minQty &&
+      margin <= config.futuresMaxMarginUsdt,
   };
 }
 
 async function executeFuturesOrder(params) {
+  if (spotExecutor.isKillSwitchActive()) {
+    throw new Error('Kill Switch ACTIVO: las nuevas entradas en Spot y Futuros están pausadas manualmente.');
+  }
   if (inFlight) throw new Error('Ya hay una operación de Futuros en curso.');
   inFlight = true;
   try {
@@ -176,22 +199,47 @@ async function executeFuturesOrder(params) {
       throw new Error('Faltan FUTURES_API_KEY y FUTURES_API_SECRET en config.env.');
     }
 
-    // 1. Forzar ISOLATED y tope de apalancamiento
+    // 1. Validar saldo disponible y limite de perdida diaria real
+    const [acct, dualMode, income] = await Promise.all([
+      fx.getAccountOverview(),
+      fx.getPositionModeDual().catch(() => false),
+      fx.getIncomeHistory(50).catch(() => []),
+    ]);
+    if (acct.availableBalance < pv.marginUsdt) {
+      throw new Error(
+        `Margen disponible insuficiente en Futuros ($${acct.availableBalance.toFixed(2)} < $${pv.marginUsdt.toFixed(2)}).`
+      );
+    }
+    const utcDay = new Date().toISOString().slice(0, 10);
+    const dayPnl = (Array.isArray(income) ? income : [])
+      .filter((r) => new Date(Number(r.time || 0)).toISOString().slice(0, 10) === utcDay)
+      .reduce((s, r) => s + Number(r.income || 0), 0);
+    if (dayPnl <= -Math.abs(config.futuresMaxDailyLossUsdt)) {
+      throw new Error(
+        `Freno diario de pérdida en Futuros alcanzado (${dayPnl.toFixed(2)} USDT <= -$${config.futuresMaxDailyLossUsdt}). Espera al reinicio UTC.`
+      );
+    }
+
+    // 2. Forzar ISOLATED y tope de apalancamiento
     await fx.setMarginTypeIsolated(pv.symbol);
     await fx.setLeverage(pv.symbol, pv.leverage);
 
     const openSide = pv.side === 'LONG' ? 'BUY' : 'SELL';
     const closeSide = pv.side === 'LONG' ? 'SELL' : 'BUY';
+    const posSideParam = dualMode ? { positionSide: pv.side } : {};
+    const entryCid = `fut-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
-    // 2. Enviar entrada MARKET
+    // 3. Enviar entrada MARKET con clientOrderId idempotente
     const entryOrder = await fx.placeOrder({
       symbol: pv.symbol,
       side: openSide,
       type: 'MARKET',
       quantity: pv.quantity,
+      newClientOrderId: entryCid,
+      ...posSideParam,
     });
 
-    // 3. Colocar TP y SL protegidos con MARK_PRICE y closePosition=true
+    // 4. Colocar TP y SL protegidos con MARK_PRICE y closePosition=true (evita posiciones fantasma)
     let tpOrder = null;
     let slOrder = null;
     try {
@@ -203,6 +251,7 @@ async function executeFuturesOrder(params) {
           stopPrice: pv.tpPrice,
           closePosition: 'true',
           workingType: 'MARK_PRICE',
+          ...posSideParam,
         }),
         fx.placeOrder({
           symbol: pv.symbol,
@@ -211,12 +260,13 @@ async function executeFuturesOrder(params) {
           stopPrice: pv.slPrice,
           closePosition: 'true',
           workingType: 'MARK_PRICE',
+          ...posSideParam,
         }),
       ]);
     } catch (protErr) {
       await notifier.enviarAlerta(
-        `🚨 URGENTE FUTUROS: ${pv.symbol} sin TP/SL completo`,
-        `Se abrió ${pv.side} ${pv.quantity} pero falló la protección MARK_PRICE: ${protErr.message}`,
+        `🚨 URGENTE FUTUROS: ${pv.symbol} SIN TP/SL COMPLETO`,
+        `Se abrió ${pv.side} ${pv.quantity} (entry #${entryOrder.orderId}) pero falló la protección MARK_PRICE: ${protErr.message}.\nRevisa /futuros de inmediato y cierra o protege la posición.`,
         { priority: 'critical', category: 'futures', symbol: pv.symbol }
       );
       throw protErr;
@@ -249,20 +299,26 @@ async function closePositionMarket(symbol) {
   inFlight = true;
   try {
     const pair = String(symbol || '').trim().toUpperCase();
-    const acct = await fx.getAccountOverview();
+    const [acct, dualMode] = await Promise.all([
+      fx.getAccountOverview(),
+      fx.getPositionModeDual().catch(() => false),
+    ]);
     const pos = acct.positions.find((p) => p.symbol === pair);
     if (!pos) throw new Error(`No hay posición abierta en ${pair}.`);
 
     await fx.cancelAllOpenOrders(pair).catch(() => {});
     const closeSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
     const qty = String(Math.abs(pos.positionAmt));
-    const order = await fx.placeOrder({
+    const closeParams = {
       symbol: pair,
       side: closeSide,
       type: 'MARKET',
       quantity: qty,
-      reduceOnly: 'true',
-    });
+      newClientOrderId: `fut-close-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    };
+    if (dualMode) closeParams.positionSide = pos.side;
+    else closeParams.reduceOnly = 'true';
+    const order = await fx.placeOrder(closeParams);
 
     db.recordFuturesEvent({
       symbol: pair,

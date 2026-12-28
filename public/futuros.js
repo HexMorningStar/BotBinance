@@ -104,7 +104,12 @@
     }
   }
 
+  let wsReconnectTimer = null;
   function connectWs() {
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
+    }
     if (state.ws) {
       try { state.ws.onclose = null; state.ws.close(); } catch (_) {}
       state.ws = null;
@@ -131,7 +136,8 @@
     };
     ws.onclose = () => {
       $('fc-live-badge').className = 'live-badge off';
-      $('fc-live-text').textContent = 'OFF';
+      $('fc-live-text').textContent = 'RECONECTANDO';
+      wsReconnectTimer = setTimeout(connectWs, 5000);
     };
   }
 
@@ -283,6 +289,8 @@
   document.querySelectorAll('.fut-qp').forEach((b) => b.addEventListener('click', () => {
     state.symbol = b.dataset.symbol;
     $('fut-symbol').value = state.symbol;
+    drawPreviewLines(null);
+    $('fut-preview')?.classList.add('hidden');
     refreshAll();
   }));
   document.querySelectorAll('#fc-tf-group .tf-btn').forEach((b) => b.addEventListener('click', () => {

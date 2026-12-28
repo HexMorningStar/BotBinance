@@ -278,6 +278,11 @@ async function setLeverage(symbol, leverage) {
   });
 }
 
+async function getPositionModeDual() {
+  const data = await signedRequest('GET', '/fapi/v1/positionSide/dual');
+  return Boolean(data && data.dualSidePosition);
+}
+
 async function getAccountOverview() {
   const data = await signedRequest('GET', '/fapi/v2/account');
   const positions = (data.positions || [])
@@ -345,6 +350,7 @@ module.exports = {
   getOrderBookSnapshot,
   setMarginTypeIsolated,
   setLeverage,
+  getPositionModeDual,
   getAccountOverview,
   getOpenOrders,
   getIncomeHistory,
