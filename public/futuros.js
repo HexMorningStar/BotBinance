@@ -105,40 +105,98 @@
   }
 
   let wsReconnectTimer = null;
+  let restPollTimer = null;
+
+  function stopRestPoll() {
+    if (restPollTimer) {
+      clearInterval(restPollTimer);
+      restPollTimer = null;
+    }
+  }
+
+  function startRestPoll() {
+    stopRestPoll();
+    $('fc-live-badge').className = 'live-badge on';
+    $('fc-live-text').textContent = 'LIVE (5s)';
+    restPollTimer = setInterval(async () => {
+      try {
+        const data = await api(`/api/futures/klines?symbol=${encodeURIComponent(state.symbol)}&interval=${encodeURIComponent(state.interval)}&limit=5`);
+        const rows = data.candles || [];
+        if (rows.length && state.candleSeries) {
+          const last = rows[rows.length - 1];
+          const bar = {
+            time: Math.floor(last.openTime / 1000),
+            open: last.open, high: last.high, low: last.low, close: last.close,
+          };
+          state.candleSeries.update(bar);
+          $('fc-price').textContent = String(bar.close);
+        }
+      } catch (_) {}
+    }, 5000);
+  }
+
   function connectWs() {
     if (wsReconnectTimer) {
       clearTimeout(wsReconnectTimer);
       wsReconnectTimer = null;
     }
+    stopRestPoll();
     if (state.ws) {
-      try { state.ws.onclose = null; state.ws.close(); } catch (_) {}
+      try { state.ws.onclose = null; state.ws.onerror = null; state.ws.close(); } catch (_) {}
       state.ws = null;
     }
     const stream = `${state.symbol.toLowerCase()}@kline_${state.interval}`;
-    const ws = new WebSocket(`wss://fstream.binance.com/ws/${stream}`);
-    state.ws = ws;
-    ws.onopen = () => {
-      $('fc-live-badge').className = 'live-badge on';
-      $('fc-live-text').textContent = 'LIVE';
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        const k = msg.k;
-        if (!k || !state.candleSeries) return;
-        const bar = {
-          time: Math.floor(Number(k.t) / 1000),
-          open: Number(k.o), high: Number(k.h), low: Number(k.l), close: Number(k.c),
-        };
-        state.candleSeries.update(bar);
-        $('fc-price').textContent = String(bar.close);
-      } catch (_) {}
-    };
-    ws.onclose = () => {
-      $('fc-live-badge').className = 'live-badge off';
-      $('fc-live-text').textContent = 'RECONECTANDO';
-      wsReconnectTimer = setTimeout(connectWs, 5000);
-    };
+    let opened = false;
+    $('fc-live-badge').className = 'live-badge warn';
+    $('fc-live-text').textContent = 'CONECTANDO';
+
+    try {
+      const ws = new WebSocket(`wss://fstream.binance.com/ws/${stream}`);
+      state.ws = ws;
+      const fallbackTimer = setTimeout(() => {
+        if (!opened) {
+          try { ws.close(); } catch (_) {}
+          startRestPoll();
+        }
+      }, 6000);
+
+      ws.onopen = () => {
+        opened = true;
+        clearTimeout(fallbackTimer);
+        stopRestPoll();
+        $('fc-live-badge').className = 'live-badge on';
+        $('fc-live-text').textContent = 'LIVE';
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          const k = msg.k;
+          if (!k || !state.candleSeries) return;
+          const bar = {
+            time: Math.floor(Number(k.t) / 1000),
+            open: Number(k.o), high: Number(k.h), low: Number(k.l), close: Number(k.c),
+          };
+          state.candleSeries.update(bar);
+          $('fc-price').textContent = String(bar.close);
+        } catch (_) {}
+      };
+      ws.onerror = () => {
+        clearTimeout(fallbackTimer);
+        if (!opened) startRestPoll();
+      };
+      ws.onclose = () => {
+        clearTimeout(fallbackTimer);
+        if (!opened) {
+          startRestPoll();
+        } else {
+          $('fc-live-badge').className = 'live-badge off';
+          $('fc-live-text').textContent = 'RECONECTANDO';
+          wsReconnectTimer = setTimeout(connectWs, 5000);
+        }
+      };
+    } catch (_) {
+      startRestPoll();
+    }
   }
 
   async function loadKlines(limit = 300) {
