@@ -224,6 +224,52 @@
     </div>
 
     <div class="fut-tables">
+      <section class="panel" style="border-top:3px solid #0d0d0d; grid-column: 1 / -1;">
+        <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h2 style="margin:0;">Estudio de viabilidad y configurador de riesgo</h2>
+            <span id="fv-badge" class="badge badge-neutral">CALCULANDO...</span>
+          </div>
+          <button id="fv-apply" type="button" class="btn btn-primary btn-sm">Aplicar al ticket</button>
+        </div>
+
+        <div class="sim-controls" style="margin-bottom:10px;">
+          <label>Capital total Futuros ($)
+            <input id="fv-capital" type="number" step="1" min="10" value="128" />
+          </label>
+          <label>Riesgo máx. / op (%)
+            <input id="fv-risk-pct" type="number" step="0.25" min="0.25" max="10" value="1.0" />
+          </label>
+          <label>SL planeado (%)
+            <input id="fv-sl" type="number" step="0.1" min="0.2" max="15" value="1.2" />
+          </label>
+          <label>Apalancamiento
+            <select id="fv-lev">
+              <option value="1">1× (Sin deuda)</option>
+              <option value="2" selected>2× (Recomendado)</option>
+              <option value="3">3× (Tope seguro)</option>
+            </select>
+          </label>
+          <label>Escenario rápido
+            <select id="fv-preset">
+              <option value="128">+$100 inyectados ($128)</option>
+              <option value="50">Híbrido ($50 Futuros)</option>
+              <option value="28">Solo actual ($28)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="ctx-bt-kpis">
+          <div class="ctx-bt-kpi"><span>Riesgo máx. ($)</span><b id="fv-risk-usd" class="mono">—</b></div>
+          <div class="ctx-bt-kpi"><span>Notional sugerido</span><b id="fv-notional" class="mono">—</b></div>
+          <div class="ctx-bt-kpi"><span>Margen requerido</span><b id="fv-margin" class="mono">—</b></div>
+          <div class="ctx-bt-kpi"><span>Mínimo contrato</span><b id="fv-min-notional" class="mono">—</b></div>
+          <div class="ctx-bt-kpi"><span>Liquidación aprox.</span><b id="fv-liq" class="mono text-red">—</b></div>
+          <div class="ctx-bt-kpi"><span>Racha 5 SL seguidos</span><b id="fv-streak5" class="mono text-red">—</b></div>
+        </div>
+        <div id="fv-verdict" class="muted" style="font-size:12px; margin-top:8px; line-height:1.45;"></div>
+      </section>
+
       <section class="panel data-panel">
         <div class="panel-header"><h2>Posiciones abiertas en Futuros</h2></div>
         <div class="table-wrap">

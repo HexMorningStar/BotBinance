@@ -7,6 +7,8 @@
     interval: '15m',
     side: 'LONG',
     leverage: 2,
+    minNotional: 100,
+    lastFundingPct: 0.01,
     chart: null,
     candleSeries: null,
     ema20Series: null,
@@ -155,7 +157,10 @@
     ]);
 
     const prem = m.premium || {};
+    state.minNotional = Number((m.filters && m.filters.minNotional) || state.minNotional || 100);
+    state.lastFundingPct = Number(prem.lastFundingPct || 0);
     $('fk-funding').textContent = prem.lastFundingPct !== undefined ? `${prem.lastFundingPct >= 0 ? '+' : ''}${prem.lastFundingPct}%` : '—';
+    updateViabilityCalc();
     $('fk-funding').className = `kpi-value mono ${prem.lastFundingPct >= 0.05 ? 'text-amber' : ''}`;
     if (prem.nextFundingTime) {
       const mins = Math.max(0, Math.round((prem.nextFundingTime - Date.now()) / 60000));
@@ -366,6 +371,90 @@
     } catch (err) {
       out.textContent = `Error: ${err.message}`;
     }
+  });
+
+  function updateViabilityCalc() {
+    const cap = Math.max(1, Number($('fv-capital')?.value || 128));
+    const riskPct = Math.max(0.1, Number($('fv-risk-pct')?.value || 1));
+    const slPct = Math.max(0.2, Number($('fv-sl')?.value || 1.2));
+    const lev = Math.max(1, Math.min(3, Number($('fv-lev')?.value || 2)));
+    const feeRoundTripPct = (Number(state.status?.estTakerFeePct || 0.05)) * 2;
+    const minNotional = Number(state.minNotional || 100);
+
+    const riskUsd = cap * (riskPct / 100);
+    const totalLossPctPerTrade = (slPct + feeRoundTripPct) / 100;
+    const idealNotional = totalLossPctPerTrade > 0 ? riskUsd / totalLossPctPerTrade : 0;
+    const effectiveNotional = Math.max(idealNotional, minNotional);
+    const requiredMargin = effectiveNotional / lev;
+    const actualLossUsd = effectiveNotional * totalLossPctPerTrade;
+    const actualRiskPct = (actualLossUsd / cap) * 100;
+    const streak5Usd = actualLossUsd * 5;
+    const streak5Pct = (streak5Usd / cap) * 100;
+    const liqDistPct = (1 / lev - 0.004) * 100;
+    const minLevForMargin = requiredMargin > 0 ? Math.ceil(minNotional / cap) : 1;
+
+    if ($('fv-risk-usd')) $('fv-risk-usd').textContent = `$${riskUsd.toFixed(2)} (${riskPct}%)`;
+    if ($('fv-notional')) $('fv-notional').textContent = `$${effectiveNotional.toFixed(2)}`;
+    if ($('fv-margin')) $('fv-margin').textContent = `$${requiredMargin.toFixed(2)} (${lev}×)`;
+    if ($('fv-min-notional')) $('fv-min-notional').textContent = `$${minNotional} (${state.symbol})`;
+    if ($('fv-liq')) $('fv-liq').textContent = `~-${liqDistPct.toFixed(1)}%`;
+    if ($('fv-streak5')) $('fv-streak5').textContent = `-$${streak5Usd.toFixed(2)} (${streak5Pct.toFixed(1)}%)`;
+
+    const badge = $('fv-badge');
+    const verdict = $('fv-verdict');
+    if (!badge || !verdict) return;
+
+    const reasons = [];
+    let tone = 'ok';
+
+    if (requiredMargin > cap) {
+      tone = 'err';
+      reasons.push(`Tu capital ($${cap}) no alcanza el margen mínimo ($${requiredMargin.toFixed(2)}) para abrir ${state.symbol} ($${minNotional} notional) a ${lev}×. Necesitarías ≥${minLevForMargin}× o cambiar a un par con mínimo menor (ej. ETH/SOL).`);
+    } else if (actualRiskPct > 4 || streak5Pct > 20) {
+      tone = 'err';
+      reasons.push(`El riesgo real por SL ($${actualLossUsd.toFixed(2)} = ${actualRiskPct.toFixed(1)}% del capital) es demasiado alto para una cuenta de $${cap}. Una racha de 5 SL te quitaría ${streak5Pct.toFixed(1)}%.`);
+    } else if (actualRiskPct > 2 || Math.abs(state.lastFundingPct) >= 0.05) {
+      tone = 'warn';
+      if (actualRiskPct > 2) reasons.push(`Riesgo real por SL: ${actualRiskPct.toFixed(1)}% ($${actualLossUsd.toFixed(2)}), ligeramente arriba del rango ideal (1%–2%).`);
+      if (Math.abs(state.lastFundingPct) >= 0.05) reasons.push(`Funding rate elevado (${state.lastFundingPct}% cada 8h).`);
+    } else {
+      reasons.push(`Configuración equilibrada: con $${requiredMargin.toFixed(2)} de margen ISOLATED a ${lev}× cubres $${effectiveNotional.toFixed(2)} notional, tu pérdida real en SL sería ~$${actualLossUsd.toFixed(2)} (${actualRiskPct.toFixed(1)}% de $${cap}) y te quedan $${Math.max(0, cap - requiredMargin).toFixed(2)} libres a salvo.`);
+    }
+
+    if (tone === 'ok') {
+      badge.textContent = 'VIABLE · CONSERVADOR';
+      badge.className = 'badge badge-green';
+    } else if (tone === 'warn') {
+      badge.textContent = 'PRECAUCIÓN';
+      badge.className = 'badge badge-warn';
+    } else {
+      badge.textContent = 'NO VIABLE CON ESTOS PARÁMETROS';
+      badge.className = 'badge badge-red';
+    }
+    verdict.textContent = reasons.join(' ');
+    state.lastViability = { margin: Number(requiredMargin.toFixed(2)), lev, slPct };
+  }
+
+  ['fv-capital', 'fv-risk-pct', 'fv-sl', 'fv-lev'].forEach((id) => {
+    $(id)?.addEventListener('input', updateViabilityCalc);
+    $(id)?.addEventListener('change', updateViabilityCalc);
+  });
+  $('fv-preset')?.addEventListener('change', (ev) => {
+    if ($('fv-capital')) $('fv-capital').value = ev.target.value;
+    updateViabilityCalc();
+  });
+  $('fv-apply')?.addEventListener('click', () => {
+    updateViabilityCalc();
+    const v = state.lastViability;
+    if (!v) return;
+    $('fut-margin').value = Math.max(5, Math.ceil(v.margin));
+    $('fut-sl').value = v.slPct;
+    state.leverage = v.lev;
+    document.querySelectorAll('.lev-btn').forEach((x) => {
+      x.classList.toggle('active', Number(x.dataset.lev) === v.lev);
+    });
+    showFeedback(`Parámetros del estudio aplicados: Margen $${$('fut-margin').value} · ${v.lev}× ISOLATED · SL ${v.slPct}%.`, 'ok');
+    doPreview();
   });
 
   refreshAll().catch((err) => showFeedback(err.message, 'err'));
