@@ -81,16 +81,24 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
         );
       }
 
-      // 4. Aviso unico persistente en SQLite cuando una posicion abierta supera su Break-even
+      // 4. Aviso unico persistente en SQLite cuando una posicion abierta ya cubre comisiones y va ganando
       const trackerItems = typeof getTrackerItems === 'function' ? getTrackerItems() : [];
       for (const it of trackerItems || []) {
         if (it.kind !== 'POSITION') continue;
         const key = String(it.orderListId || it.symbol);
         if (it.stateLabel === 'EN_GANANCIA' && !alerts.hasBreakEvenNotified(key)) {
           alerts.markBreakEvenNotified(key);
+          const netUsd = Number(it.unrealizedPnlNet || 0);
+          const netPct = it.pnlPct !== null && it.pnlPct !== undefined
+            ? `${Number(it.pnlPct) >= 0 ? '+' : ''}${Number(it.pnlPct).toFixed(2)}%`
+            : '';
           await notifier.enviarAlerta(
-            `🟢 ${it.symbol} superó Break-even`,
-            `⏱ Actual: <code>${it.currentPrice}</code>\n🔹 Entrada: <code>${it.entryPrice}</code>\n⚖️ BE: <code>${it.breakEvenPrice}</code>\nYa puedes valorar mover <b>SL a BE</b> desde el Tracker.`,
+            `🟢 ${it.symbol} ya va en ganancia`,
+            `Tu compra ya cubrió las comisiones de Binance y ahora va ganando.\n` +
+              `💰 Ganancia actual: <b>${netUsd >= 0 ? '+' : ''}$${netUsd.toFixed(4)}</b>${netPct ? ` (${netPct})` : ''}\n` +
+              `🔹 Compraste a: <code>${it.entryPrice}</code> → Ahora: <code>${it.currentPrice}</code>\n` +
+              `⚖️ Empate (sin perder): <code>${it.breakEvenPrice}</code>\n` +
+              `🛡 <b>Qué puedes hacer:</b> entrar al Tracker y pulsar <b>"SL a BE"</b> para proteger tu dinero y evitar perder si el precio se regresa.`,
             { rawHtml: true, category: 'breakeven', symbol: it.symbol }
           );
         }

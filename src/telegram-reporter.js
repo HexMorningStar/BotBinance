@@ -47,11 +47,11 @@ function buildPositionsText(items) {
     lines.push(
       `\n<b>${notifier.escapeHtml(p.symbol)}</b> · ${badge}\n` +
         `${netEmoji} <b>${pct}</b> · Neto est.: <b>${net >= 0 ? '+' : ''}$${net.toFixed(4)} USDT</b>\n` +
-        `🔹 Entrada: <code>${formatPrice(p.entryPrice)}</code>\n` +
-        `⏱ Actual:  <code>${formatPrice(p.currentPrice)}</code>` +
-        (p.breakEvenPrice ? `\n⚖️ Break-even: <code>${formatPrice(p.breakEvenPrice)}</code>` : '') +
-        (p.tpPrice ? `\n🎯 TP: <code>${formatPrice(p.tpPrice)}</code> (<b>+$${Number(p.projectedTpNet || 0).toFixed(4)}</b>)` : '') +
-        (p.slStopPrice ? `\n🛡️ SL: <code>${formatPrice(p.slStopPrice)}</code> (<b>$${Number(p.projectedSlNet || 0).toFixed(4)}</b>)` : '')
+        `🔹 Compraste a: <code>${formatPrice(p.entryPrice)}</code>\n` +
+        `⏱ Precio ahora: <code>${formatPrice(p.currentPrice)}</code>` +
+        (p.breakEvenPrice ? `\n⚖️ Empate (sin perder): <code>${formatPrice(p.breakEvenPrice)}</code>` : '') +
+        (p.tpPrice ? `\n🎯 Meta (TP): <code>${formatPrice(p.tpPrice)}</code> (<b>+$${Number(p.projectedTpNet || 0).toFixed(4)}</b>)` : '') +
+        (p.slStopPrice ? `\n🛡️ Protección (SL): <code>${formatPrice(p.slStopPrice)}</code> (<b>$${Number(p.projectedSlNet || 0).toFixed(4)}</b>)` : '')
     );
   }
 
