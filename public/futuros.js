@@ -202,11 +202,55 @@
     }
   }
 
+  async function loadFuturesReport() {
+    const wf = $('fut-acct-waterfall');
+    const eBody = $('fut-tbody-events');
+    try {
+      const rep = await api('/api/futures/report');
+      state.lastReport = rep;
+      const s = rep.summary || {};
+      const fmt = (v) => `${Number(v || 0) >= 0 ? '+' : ''}$${Number(v || 0).toFixed(4)}`;
+
+      if (wf) {
+        wf.innerHTML = `
+          <div class="acct-box"><span>Total operaciones</span><b class="mono">${s.totalTrades || 0}</b><small>TP ${s.tpHits || 0} · SL ${s.slHits || 0} · En curso ${s.inProgress || 0}</small></div>
+          <div class="acct-box"><span>Win Rate (cerradas)</span><b class="mono ${s.winRatePct >= 50 ? 'text-green' : s.winRatePct !== null ? 'text-red' : ''}">${s.winRatePct !== null && s.winRatePct !== undefined ? `${s.winRatePct}%` : '—'}</b><small>Sobre TP/SL alcanzados</small></div>
+          <div class="acct-box acct-box-green"><span>Ganancias brutas</span><b class="mono text-green">${fmt(s.totalGrossProfit)}</b><small>Por precio (sin fee)</small></div>
+          <div class="acct-box acct-box-red"><span>Pérdidas brutas</span><b class="mono text-red">${fmt(s.totalGrossLoss)}</b><small>Por precio (sin fee)</small></div>
+          <div class="acct-box acct-box-amber"><span>− Fees totales</span><b class="mono text-amber">-$${Number(s.totalFees || 0).toFixed(4)}</b><small>Ida/vuelta ${s.feeRoundTripPct || 0.1}%</small></div>
+          <div class="acct-box acct-box-ink"><span>= Resultado neto</span><b class="mono ${Number(s.totalNet || 0) >= 0 ? 'text-green' : 'text-red'}">${fmt(s.totalNet)}</b><small>Incluye en curso</small></div>`;
+      }
+
+      const trades = rep.trades || [];
+      eBody.innerHTML = trades.length
+        ? trades.map((r) => {
+            const pill = r.outcome === 'TP' ? 'sim-pill-tp' : r.outcome === 'SL' ? 'sim-pill-sl' : 'sim-pill-time';
+            return `<tr>
+              <td class="mono muted">${String(r.ts).replace('T', ' ').slice(0, 19)}</td>
+              <td class="mono"><strong>${r.symbol}</strong></td>
+              <td class="${r.side === 'LONG' ? 'text-green' : 'text-red'}"><b>${r.side}</b></td>
+              <td class="mono">${r.leverage}×</td>
+              <td class="mono">$${Number(r.margin_usdt).toFixed(2)}</td>
+              <td class="mono">${r.entry_price}</td>
+              <td class="mono">${r.exitPrice}</td>
+              <td class="mono muted">${r.tp_price} / ${r.sl_price}</td>
+              <td class="mono ${r.grossPnl >= 0 ? 'text-green' : 'text-red'}">${fmt(r.grossPnl)}</td>
+              <td class="mono text-amber">$${Number(r.feesUsdt).toFixed(4)}</td>
+              <td class="mono ${r.netPnl >= 0 ? 'text-green' : 'text-red'}"><b>${fmt(r.netPnl)}</b></td>
+              <td class="mono ${r.roePct >= 0 ? 'text-green' : 'text-red'}">${r.roePct >= 0 ? '+' : ''}${r.roePct}%</td>
+              <td><span class="sim-pill ${pill}">${r.outcome}</span></td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="13" class="empty">Sin registros aún.</td></tr>';
+    } catch (err) {
+      if (eBody) eBody.innerHTML = `<tr><td colspan="13" class="empty text-red">${err.message}</td></tr>`;
+    }
+  }
+
   async function loadStatusAndAccount() {
-    const [st, acct, ev] = await Promise.all([
+    const [st, acct] = await Promise.all([
       api('/api/futures/status'),
       api('/api/futures/account'),
-      api('/api/futures/events'),
     ]);
     state.status = st;
     $('fut-env-badge').textContent = st.useTestnet ? 'TESTNET' : 'PRODUCCION';
@@ -236,11 +280,7 @@
       ? pos.map((p) => `<tr><td class="mono"><strong>${p.symbol}</strong></td><td class="${p.side === 'LONG' ? 'text-green' : 'text-red'}"><b>${p.side}</b></td><td class="mono">${Math.abs(p.positionAmt)}</td><td class="mono">${p.entryPrice}</td><td class="mono">${p.leverage}× ${p.isolated ? 'ISO' : 'CROSS'}</td><td class="mono ${p.unrealizedProfit >= 0 ? 'text-green' : 'text-red'}">${p.unrealizedProfit >= 0 ? '+' : ''}$${p.unrealizedProfit.toFixed(4)}</td><td><button class="btn btn-danger-outline btn-sm btn-fut-close" data-sym="${p.symbol}">Cerrar</button></td></tr>`).join('')
       : '<tr><td colspan="7" class="empty">Sin posiciones abiertas.</td></tr>';
 
-    const eBody = $('fut-tbody-events');
-    const evs = ev.events || [];
-    eBody.innerHTML = evs.length
-      ? evs.map((r) => `<tr><td class="mono muted">${String(r.ts).replace('T', ' ').slice(0, 19)}</td><td class="mono"><strong>${r.symbol}</strong></td><td><b>${r.side}</b></td><td class="mono">${r.leverage}×</td><td class="mono">$${Number(r.margin_usdt).toFixed(2)}</td><td class="mono">$${Number(r.notional_usdt).toFixed(2)}</td><td class="mono">${r.entry_price}</td><td class="mono">${r.tp_price} / ${r.sl_price}</td><td class="mono text-red">${r.liq_price}</td><td><span class="badge badge-neutral">${r.status}</span></td><td class="muted">${r.nota || ''}</td></tr>`).join('')
-      : '<tr><td colspan="11" class="empty">Sin registros aún.</td></tr>';
+    await loadFuturesReport();
   }
 
   function getPayload() {
@@ -582,6 +622,21 @@
     });
     showFeedback(`Parámetros del estudio aplicados (ajustado al stepSize real): Margen $${safeMargin} · ${v.lev}× ISOLATED · TP ${$('fut-tp').value}% / SL ${v.slPct}%.`, 'ok');
     doPreview();
+  });
+
+  $('fut-btn-report-refresh')?.addEventListener('click', loadFuturesReport);
+  $('fut-btn-csv')?.addEventListener('click', () => {
+    const trades = state.lastReport?.trades || [];
+    if (!trades.length) return showFeedback('No hay operaciones para exportar.', 'info');
+    const header = ['fecha', 'par', 'lado', 'apalancamiento', 'margen_usdt', 'entrada', 'salida_actual', 'tp', 'sl', 'bruto_usdt', 'fee_usdt', 'neto_usdt', 'roe_pct', 'resultado'];
+    const rows = trades.map((r) => [r.ts, r.symbol, r.side, r.leverage, r.margin_usdt, r.entry_price, r.exitPrice, r.tp_price, r.sl_price, r.grossPnl, r.feesUsdt, r.netPnl, r.roePct, r.outcome]);
+    const csv = [header.join(','), ...rows.map((x) => x.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `informe-futuros-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
   });
 
   refreshAll().catch((err) => showFeedback(err.message, 'err'));

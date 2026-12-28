@@ -569,6 +569,129 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { events: db.getFuturesEvents(50) });
     }
 
+    if (req.method === 'GET' && pathname === '/api/futures/report') {
+      const events = db.getFuturesEvents(100);
+      const syms = [...new Set(events.map((e) => e.symbol).filter(Boolean))];
+      const klineMap = {};
+      const priceMap = {};
+      await Promise.all(
+        syms.map(async (sym) => {
+          try {
+            const [kl, lp] = await Promise.all([
+              futuresExchange.getKlines(sym, '5m', 288),
+              futuresExchange.getLastPrice(sym),
+            ]);
+            klineMap[sym] = kl;
+            priceMap[sym] = lp;
+          } catch (_) {
+            klineMap[sym] = [];
+            priceMap[sym] = 0;
+          }
+        })
+      );
+
+      const roundTripFeeRate = (config.futuresEstTakerFeePct / 100) * 2;
+      let totalGrossProfit = 0;
+      let totalGrossLoss = 0;
+      let totalFees = 0;
+      let totalNet = 0;
+      let tpHits = 0;
+      let slHits = 0;
+      let inProgress = 0;
+
+      const evaluated = events.map((ev) => {
+        const entryMs = Date.parse(ev.ts) || 0;
+        const entry = Number(ev.entry_price || 0);
+        const tp = Number(ev.tp_price || 0);
+        const sl = Number(ev.sl_price || 0);
+        const qty = Number(ev.qty || 0);
+        const margin = Number(ev.margin_usdt || 0);
+        const notional = Number(ev.notional_usdt || entry * qty);
+        const isLong = ev.side === 'LONG';
+        const bars = (klineMap[ev.symbol] || []).filter((b) => b.closeTime >= entryMs);
+        const livePrice = Number(priceMap[ev.symbol] || entry);
+
+        let outcome = ev.status === 'SIMULACION' ? 'EN CURSO' : ev.status;
+        let exitPrice = livePrice;
+        let exitTime = null;
+
+        if (ev.status === 'SIMULACION' && entry > 0 && tp > 0 && sl > 0) {
+          for (const b of bars) {
+            // Regla conservadora: si ambos tocan en la misma vela, cuenta SL
+            if (isLong) {
+              if (b.low <= sl) {
+                outcome = 'SL';
+                exitPrice = sl;
+                exitTime = new Date(b.closeTime).toISOString();
+                break;
+              }
+              if (b.high >= tp) {
+                outcome = 'TP';
+                exitPrice = tp;
+                exitTime = new Date(b.closeTime).toISOString();
+                break;
+              }
+            } else {
+              if (b.high >= sl) {
+                outcome = 'SL';
+                exitPrice = sl;
+                exitTime = new Date(b.closeTime).toISOString();
+                break;
+              }
+              if (b.low <= tp) {
+                outcome = 'TP';
+                exitPrice = tp;
+                exitTime = new Date(b.closeTime).toISOString();
+                break;
+              }
+            }
+          }
+        }
+
+        const grossPnl = isLong ? (exitPrice - entry) * qty : (entry - exitPrice) * qty;
+        const fees = notional * roundTripFeeRate;
+        const netPnl = grossPnl - fees;
+        const roePct = margin > 0 ? (netPnl / margin) * 100 : 0;
+
+        if (outcome === 'TP') tpHits += 1;
+        else if (outcome === 'SL') slHits += 1;
+        else if (outcome === 'EN CURSO') inProgress += 1;
+
+        if (grossPnl >= 0) totalGrossProfit += grossPnl;
+        else totalGrossLoss += grossPnl;
+        totalFees += fees;
+        totalNet += netPnl;
+
+        return {
+          ...ev,
+          outcome,
+          exitPrice: Number(exitPrice.toFixed(4)),
+          exitTime,
+          grossPnl: Number(grossPnl.toFixed(4)),
+          feesUsdt: Number(fees.toFixed(4)),
+          netPnl: Number(netPnl.toFixed(4)),
+          roePct: Number(roePct.toFixed(2)),
+        };
+      });
+
+      const closedCount = tpHits + slHits;
+      return sendJson(res, 200, {
+        summary: {
+          totalTrades: evaluated.length,
+          tpHits,
+          slHits,
+          inProgress,
+          winRatePct: closedCount > 0 ? Math.round((tpHits / closedCount) * 100) : null,
+          totalGrossProfit: Number(totalGrossProfit.toFixed(4)),
+          totalGrossLoss: Number(totalGrossLoss.toFixed(4)),
+          totalFees: Number(totalFees.toFixed(4)),
+          totalNet: Number(totalNet.toFixed(4)),
+          feeRoundTripPct: Number((roundTripFeeRate * 100).toFixed(3)),
+        },
+        trades: evaluated,
+      });
+    }
+
     if (req.method === 'POST' && pathname === '/api/futures/preview') {
       const body = await readJsonBody(req);
       const pv = await futuresExecutor.previewFuturesOrder(body);
