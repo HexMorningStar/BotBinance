@@ -1452,6 +1452,11 @@
       $('ctx-sl-sug').textContent = `${sug.slTriggerPct}% / límite ${sug.slLimitPct}% · TP ref. ${sug.tpPct}%`;
       $('ctx-sl-note').textContent = sug.note;
       $('btn-apply-sl').disabled = false;
+      if (sug.quickWin && $('ctx-qw-sug')) {
+        $('ctx-qw-sug').textContent = `TP +${sug.quickWin.tpPct}% · SL -${sug.quickWin.slTriggerPct}% / -${sug.quickWin.slLimitPct}%`;
+        if ($('ctx-qw-note')) $('ctx-qw-note').textContent = sug.quickWin.note;
+        if ($('btn-apply-qw')) $('btn-apply-qw').disabled = false;
+      }
 
       const bdList = $('ctx-breakdown-list');
       if (bdList) {
@@ -1901,6 +1906,19 @@
     $('input-tp').value = ctx.suggestion.tpPct;
     showToast(
       `SL sugerido aplicado: ${ctx.suggestion.slTriggerPct}% / límite ${ctx.suggestion.slLimitPct}% (TP ref. ${ctx.suggestion.tpPct}%).`,
+      'ok'
+    );
+    handlePreview();
+  });
+  $('btn-apply-qw')?.addEventListener('click', () => {
+    const ctx = state.lastContext;
+    const qw = ctx && ctx.suggestion && ctx.suggestion.quickWin;
+    if (!qw) return;
+    $('input-sl-trigger').value = qw.slTriggerPct;
+    $('input-sl-limit').value = qw.slLimitPct;
+    $('input-tp').value = qw.tpPct;
+    showToast(
+      `Opción corta aplicada: TP +${qw.tpPct}% · SL -${qw.slTriggerPct}% / -${qw.slLimitPct}% (R:R equilibrado).`,
       'ok'
     );
     handlePreview();

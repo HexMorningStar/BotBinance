@@ -457,6 +457,17 @@ function analyzeEntryContext({
       slLimitPct: slLimitSuggestedPct,
       tpPct: tpSuggestedPct,
       note: `Basado en 1.8× ATR (${atrPct.toFixed(2)}%) sobre velas cerradas.`,
+      quickWin: (() => {
+        const qSl = Number(clamp(atrPct * 1.25, 0.75, 1.35).toFixed(2));
+        const qSlLim = Number((qSl + 0.15).toFixed(2));
+        const qTp = Number(clamp(Math.max(qSl * 1.25, 1.0), 1.0, 1.8).toFixed(2));
+        return {
+          slTriggerPct: qSl,
+          slLimitPct: qSlLim,
+          tpPct: qTp,
+          note: 'Enfoque pequeñas victorias (R:R equilibrado ≥1.25): meta corta sin dejar un SL más grande que tu TP.',
+        };
+      })(),
     },
     notes,
     updatedAt: new Date().toISOString(),

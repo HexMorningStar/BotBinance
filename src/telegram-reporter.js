@@ -87,22 +87,31 @@ function formatContextBlock(ctx) {
   else if (ctx.statusTone === 'err') toneEmoji = '🔴';
 
   const m = ctx.metrics;
+  const pros = (ctx.pros || []).slice(0, 3).map((p) => p.label).join(', ');
+  const cons = (ctx.cons || []).slice(0, 2).map((c) => c.label).join(', ');
   const srLine =
     m.support || m.resistance
-      ? `\n   🧱 Sop: <code>${m.support ? `${formatPrice(m.support)} (-${m.supportDistPct}%)` : '—'}</code> · 🚧 Res: <code>${m.resistance ? `${formatPrice(m.resistance)} (+${m.resistanceDistPct}%)` : '—'}</code>`
+      ? `\n   🧱 Piso cercano: <code>${m.support ? `${formatPrice(m.support)} (-${m.supportDistPct}%)` : '—'}</code> · 🚧 Techo: <code>${m.resistance ? `${formatPrice(m.resistance)} (+${m.resistanceDistPct}%)` : '—'}</code>`
       : '';
   const obLine =
     m.spreadPct !== null
-      ? `\n   📖 Spread: <code>${m.spreadPct}%</code> · Bids: <code>${m.buyPressurePct}%</code>`
+      ? `\n   📖 Compradores en el libro: <code>${m.buyPressurePct}%</code>`
       : '';
+  const qw = ctx.suggestion && ctx.suggestion.quickWin;
+  const qwLine = qw
+    ? `\n   ⚡ <b>Pequeñas victorias (equilibrado):</b> Meta <code>+${qw.tpPct}%</code> · Protección <code>-${qw.slTriggerPct}% / -${qw.slLimitPct}%</code>`
+    : '';
 
   return (
     `${toneEmoji} <b>${ctx.symbol}</b> — <b>${notifier.escapeHtml(ctx.statusLabel)}</b> (<code>${ctx.score}/100</code>)\n` +
-    `   RSI: <code>${m.rsi14 ?? '—'}</code> · ATR: <code>${m.atrPct}%</code> · 🧭 <code>${m.confluenceLabel}</code>\n` +
-    `   ${trendIcon(m.curTrend)} ${ctx.interval} · ${trendIcon(m.htfTrend)} 1h · ${trendIcon(m.htf2Trend)} 4h` +
+    (pros ? `   ✅ <b>A favor:</b> ${notifier.escapeHtml(pros)}\n` : '') +
+    (cons ? `   ⚠️ <b>Qué cuidar:</b> ${notifier.escapeHtml(cons)}\n` : '') +
+    `   🧭 Tendencia: ${trendIcon(m.curTrend)} ${ctx.interval} · ${trendIcon(m.htfTrend)} 1h · ${trendIcon(m.htf2Trend)} 4h (${m.confluenceLabel})\n` +
+    `   📏 Fuerza (RSI): <code>${m.rsi14 ?? '—'}</code> · Movimiento (ATR): <code>${m.atrPct}%</code>` +
     srLine +
     obLine +
-    `\n   💡 SL sug.: <code>${ctx.suggestion.slTriggerPct}% / ${ctx.suggestion.slLimitPct}%</code> (TP ref. <code>${ctx.suggestion.tpPct}%</code>)`
+    `\n   💡 <b>Opción normal:</b> Meta <code>+${ctx.suggestion.tpPct}%</code> · Protección <code>-${ctx.suggestion.slTriggerPct}% / -${ctx.suggestion.slLimitPct}%</code>` +
+    qwLine
   );
 }
 
