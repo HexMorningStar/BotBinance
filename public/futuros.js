@@ -6,6 +6,7 @@
     symbol: 'BTCUSDT',
     interval: '15m',
     side: 'LONG',
+    orderType: 'LIMIT',
     leverage: 2,
     minNotional: 50,
     stepSize: '0.001',
@@ -559,6 +560,17 @@
         ? fh.slice().reverse().map((f) => `<tr><td class="mono muted">${new Date(f.fundingTime).toISOString().replace('T', ' ').slice(0, 16)}</td><td class="mono ${f.fundingPct >= 0.05 ? 'text-amber' : ''}">${f.fundingPct >= 0 ? '+' : ''}${f.fundingPct}%</td><td class="mono">${f.markPrice || '—'}</td></tr>`).join('')
         : '<tr><td colspan="3" class="empty">Sin datos de funding.</td></tr>';
     }
+    if ($('fctx-lsr')) {
+      $('fctx-lsr').textContent = m.longShortRatio
+        ? `L/S Ratio: ${m.longShortRatio.longShortRatio} (${m.longShortRatio.longAccountPct}% L / ${m.longShortRatio.shortAccountPct}% S)`
+        : 'L/S Ratio: —';
+    }
+    if ($('fctx-basis')) {
+      $('fctx-basis').textContent = `Basis: ${Number(m.basisPct || 0) >= 0 ? '+' : ''}${Number(m.basisPct || 0)}%`;
+    }
+    if ($('fctx-spread')) {
+      $('fctx-spread').textContent = m.spreadPct !== null && m.spreadPct !== undefined ? `Spread: ${m.spreadPct}%` : 'Spread: —';
+    }
 
     if (ctx && ctx.available) {
       const b = $('fctx-badge');
@@ -600,11 +612,29 @@
           <div class="acct-box acct-box-ink"><span>= Resultado neto</span><b class="mono ${Number(s.totalNet || 0) >= 0 ? 'text-green' : 'text-red'}">${fmt(s.totalNet)}</b><small>Incluye en curso</small></div>`;
       }
 
+      const bsBody = $('fut-tbody-byside');
+      if (bsBody && rep.bySide) {
+        bsBody.innerHTML = ['LONG', 'SHORT'].map((k) => {
+          const b = rep.bySide[k] || { trades: 0, wins: 0, net: 0 };
+          return `<tr><td class="${k === 'LONG' ? 'text-green' : 'text-red'}"><b>${k}</b></td><td class="mono">${b.trades}</td><td class="mono">${b.wins}</td><td class="mono ${b.net >= 0 ? 'text-green' : 'text-red'}"><b>${fmt(b.net)}</b></td></tr>`;
+        }).join('');
+      }
+      const btBody = $('fut-tbody-bytag');
+      if (btBody) {
+        const tags = rep.byTag || [];
+        btBody.innerHTML = tags.length
+          ? tags.map((t) => `<tr><td>${t.tag}</td><td class="mono">${t.trades}</td><td class="mono">${t.wins}</td><td class="mono ${t.net >= 0 ? 'text-green' : 'text-red'}"><b>${fmt(t.net)}</b></td></tr>`).join('')
+          : '<tr><td colspan="4" class="empty">—</td></tr>';
+      }
+
       const trades = rep.trades || [];
       if (eBody) {
         eBody.innerHTML = trades.length
           ? trades.map((r, idx) => {
               const pill = r.outcome === 'TP' ? 'sim-pill-tp' : r.outcome === 'SL' ? 'sim-pill-sl' : 'sim-pill-time';
+              const closeBtn = r.outcome === 'EN CURSO' && r.status === 'SIMULACION'
+                ? `<button type="button" class="btn btn-danger-outline btn-sm btn-fut-close-sim" data-id="${r.id}" data-sym="${r.symbol}">Cerrar</button>`
+                : '';
               return `<tr>
                 <td class="mono muted">${String(r.ts).replace('T', ' ').slice(0, 19)}</td>
                 <td class="mono"><strong>${r.symbol}</strong></td>
@@ -619,7 +649,7 @@
                 <td class="mono ${r.netPnl >= 0 ? 'text-green' : 'text-red'}"><b>${fmt(r.netPnl)}</b></td>
                 <td class="mono ${r.roePct >= 0 ? 'text-green' : 'text-red'}">${r.roePct >= 0 ? '+' : ''}${r.roePct}%</td>
                 <td><span class="sim-pill ${pill}">${r.outcome}</span></td>
-                <td><button type="button" class="btn btn-outline btn-sm btn-fut-plot" data-idx="${idx}">Ver</button></td>
+                <td class="row-actions"><button type="button" class="btn btn-outline btn-sm btn-fut-plot" data-idx="${idx}">Ver</button>${closeBtn}</td>
               </tr>`;
             }).join('')
           : '<tr><td colspan="14" class="empty">Sin registros aún.</td></tr>';
@@ -674,7 +704,7 @@
     const pos = acct.positions || [];
     if (pBody) {
       pBody.innerHTML = pos.length
-        ? pos.map((p) => `<tr><td class="mono"><strong>${p.symbol}</strong></td><td class="${p.side === 'LONG' ? 'text-green' : 'text-red'}"><b>${p.side}</b></td><td class="mono">${Math.abs(p.positionAmt)}</td><td class="mono">${p.entryPrice}</td><td class="mono">${p.leverage}× ${p.isolated ? 'ISO' : 'CROSS'}</td><td class="mono ${p.unrealizedProfit >= 0 ? 'text-green' : 'text-red'}">${p.unrealizedProfit >= 0 ? '+' : '-'}$${Math.abs(p.unrealizedProfit).toFixed(4)}</td><td><button class="btn btn-danger-outline btn-sm btn-fut-close" data-sym="${p.symbol}">Cerrar</button></td></tr>`).join('')
+        ? pos.map((p) => `<tr><td class="mono"><strong>${p.symbol}</strong></td><td class="${p.side === 'LONG' ? 'text-green' : 'text-red'}"><b>${p.side}</b></td><td class="mono">${Math.abs(p.positionAmt)}</td><td class="mono">${p.entryPrice}</td><td class="mono">${p.leverage}× ${p.isolated ? 'ISO' : 'CROSS'}</td><td class="mono ${p.unrealizedProfit >= 0 ? 'text-green' : 'text-red'}">${p.unrealizedProfit >= 0 ? '+' : '-'}$${Math.abs(p.unrealizedProfit).toFixed(4)}</td><td class="row-actions"><button class="btn btn-outline btn-sm btn-fut-be" data-sym="${p.symbol}" title="Mueve el Stop Loss a tu precio de entrada + comisiones.">SL a BE</button><button class="btn btn-danger-outline btn-sm btn-fut-close" data-sym="${p.symbol}">Cerrar</button></td></tr>`).join('')
         : '<tr><td colspan="7" class="empty">Sin posiciones abiertas.</td></tr>';
     }
     await loadFuturesReport();
@@ -684,10 +714,12 @@
     return {
       symbol: $('fut-symbol').value.trim().toUpperCase(),
       side: state.side,
+      orderType: state.orderType,
       marginUsdt: Number($('fut-margin').value),
       leverage: state.leverage,
       tpPct: Number($('fut-tp').value),
       slPct: Number($('fut-sl').value),
+      entryTag: ($('fut-entry-tag')?.value || '').trim(),
     };
   }
 
@@ -838,7 +870,77 @@
     }
   });
 
+  $('btn-ot-limit')?.addEventListener('click', () => {
+    state.orderType = 'LIMIT';
+    $('btn-ot-limit').classList.add('active');
+    $('btn-ot-market').classList.remove('active');
+    doPreview();
+  });
+  $('btn-ot-market')?.addEventListener('click', () => {
+    state.orderType = 'MARKET';
+    $('btn-ot-market').classList.add('active');
+    $('btn-ot-limit').classList.remove('active');
+    doPreview();
+  });
+  document.querySelectorAll('.fut-tag-chip').forEach((b) => {
+    b.addEventListener('click', () => {
+      if ($('fut-entry-tag')) $('fut-entry-tag').value = b.dataset.tag || '';
+    });
+  });
+  $('fut-btn-size')?.addEventListener('click', () => {
+    const riskUsd = Math.max(0.2, Number($('fut-risk-usd')?.value || 1.25));
+    const slPct = Math.max(0.2, Number($('fut-sl')?.value || 1.2));
+    const feePct = state.orderType === 'LIMIT' ? 0.07 : 0.1;
+    const idealNotional = riskUsd / ((slPct + feePct) / 100);
+    const effNotional = Math.max(idealNotional, state.minNotional);
+    const safeMargin = computeSafeMarginForMinNotional(effNotional, state.leverage, state.lastPrice, state.stepSize);
+    $('fut-margin').value = safeMargin;
+    showFeedback(`Sizer inverso: para arriesgar ~$${riskUsd.toFixed(2)} con SL ${slPct}% (${state.leverage}×), margen sugerido = $${safeMargin} (ajustado al stepSize real).`, 'ok');
+    doPreview();
+  });
+
+  $('fut-tbody-pos')?.addEventListener('click', async (ev) => {
+    const beBtn = ev.target.closest('.btn-fut-be');
+    if (beBtn) {
+      const sym = beBtn.dataset.sym;
+      if (!confirm(`¿Mover Stop Loss de ${sym} a precio de empate (+comisiones)?`)) return;
+      try {
+        const res = await api('/api/futures/move-sl-be', { method: 'POST', body: JSON.stringify({ symbol: sym }) });
+        showFeedback(`SL movido a empate en ${sym}: ${res.bePrice}.`, 'ok');
+      } catch (err) {
+        showFeedback(err.message, 'err');
+      }
+      return;
+    }
+    const closeBtn = ev.target.closest('.btn-fut-close');
+    if (closeBtn) {
+      const sym = closeBtn.dataset.sym;
+      if (!confirm(`¿Cerrar posición ${sym} a precio de mercado?`)) return;
+      try {
+        await api('/api/futures/close-position', { method: 'POST', body: JSON.stringify({ symbol: sym }) });
+        showFeedback(`Posición ${sym} cerrada a mercado.`, 'ok');
+        await loadStatusAndAccount();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+      }
+    }
+  });
+
   $('fut-tbody-events')?.addEventListener('click', async (ev) => {
+    const closeSimBtn = ev.target.closest('.btn-fut-close-sim');
+    if (closeSimBtn) {
+      const id = Number(closeSimBtn.dataset.id);
+      const sym = closeSimBtn.dataset.sym;
+      if (!confirm(`¿Cerrar simulación #${id} (${sym}) al precio actual de mercado?`)) return;
+      try {
+        const res = await api('/api/futures/close-simulation', { method: 'POST', body: JSON.stringify({ id, symbol: sym }) });
+        showFeedback(`Simulación #${id} cerrada en ${res.exitPrice}.`, 'ok');
+        await loadFuturesReport();
+      } catch (err) {
+        showFeedback(err.message, 'err');
+      }
+      return;
+    }
     const btn = ev.target.closest('.btn-fut-plot');
     if (!btn) return;
     const t = state.lastReport?.trades?.[Number(btn.dataset.idx)];

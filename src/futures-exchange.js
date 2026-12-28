@@ -165,6 +165,21 @@ async function getOpenInterest(symbol) {
   return Number(data.openInterest);
 }
 
+async function getGlobalLongShortRatio(symbol, period = '15m') {
+  const pair = String(symbol || '').trim().toUpperCase();
+  const safePeriod = ['5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d'].includes(period) ? period : '15m';
+  const { data } = await publicHttp.get('/futures/data/globalLongShortAccountRatio', {
+    params: { symbol: pair, period: safePeriod, limit: 1 },
+  });
+  const row = Array.isArray(data) && data.length ? data[0] : null;
+  if (!row) return null;
+  return {
+    longShortRatio: Number(Number(row.longShortRatio || 1).toFixed(2)),
+    longAccountPct: Number((Number(row.longAccount || 0.5) * 100).toFixed(1)),
+    shortAccountPct: Number((Number(row.shortAccount || 0.5) * 100).toFixed(1)),
+  };
+}
+
 async function getFundingHistory(symbol, limit = 8) {
   const pair = String(symbol || '').trim().toUpperCase();
   const safeLimit = Math.min(24, Math.max(1, parseInt(limit, 10) || 8));
@@ -344,6 +359,7 @@ module.exports = {
   getPremiumIndex,
   getLastPrice,
   getOpenInterest,
+  getGlobalLongShortRatio,
   getFundingHistory,
   getKlines,
   getKlinesExtended,

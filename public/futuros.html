@@ -162,6 +162,22 @@
                   </div>
                 </div>
 
+                <div class="field">
+                  <label>Tipo de entrada</label>
+                  <div class="side-toggle">
+                    <button type="button" id="btn-ot-limit" class="lev-btn active" title="LIMIT post-only (GTX): comisión Maker ~0.02% en entrada (ideal para pequeñas victorias).">LIMIT Maker (0.02%)</button>
+                    <button type="button" id="btn-ot-market" class="lev-btn" title="Ejecución inmediata a mercado: comisión Taker ~0.05% en entrada.">MARKET (0.05%)</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Position Sizer inverso (opcional)</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input id="fut-risk-usd" type="number" step="0.1" min="0.2" value="1.25" style="flex:1;" title="Cuánto dinero máximo quieres perder si toca tu Stop Loss." />
+                    <button id="fut-btn-size" type="button" class="btn btn-outline btn-sm" title="Calcula automáticamente el margen necesario para arriesgar ese monto exacto según tu SL y apalancamiento.">Calc. margen</button>
+                  </div>
+                </div>
+
                 <div class="field-row">
                   <div class="field">
                     <label for="fut-margin">Margen (USDT)</label>
@@ -174,6 +190,17 @@
                   <div class="field">
                     <label for="fut-sl">Protección SL (%)</label>
                     <input id="fut-sl" type="number" step="0.01" min="0.2" value="1.0" required />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="fut-entry-tag">Motivo / etiqueta <span class="muted">(opcional)</span></label>
+                  <input id="fut-entry-tag" type="text" maxlength="50" placeholder="Ej. Rebote EMA20, Confluencia 3TF..." />
+                  <div class="quick-chips" style="margin-top:5px;">
+                    <button type="button" class="chip-btn fut-tag-chip" data-tag="Rebote EMA20">Rebote EMA20</button>
+                    <button type="button" class="chip-btn fut-tag-chip" data-tag="Confluencia 3TF">Confluencia 3TF</button>
+                    <button type="button" class="chip-btn fut-tag-chip" data-tag="Soporte clave">Soporte clave</button>
+                    <button type="button" class="chip-btn fut-tag-chip" data-tag="Ruptura vol.">Ruptura vol.</button>
                   </div>
                 </div>
 
@@ -274,6 +301,11 @@
                   <div class="ctx-cell"><span>Vol. rel.</span><b id="fctx-vol" class="mono">—</b></div>
                   <div class="ctx-cell"><span>Tend. 1h</span><b id="fctx-htf" class="mono">—</b></div>
                 </div>
+                <div class="ctx-extra mono" style="margin-top:6px;">
+                  <span id="fctx-lsr" title="Proporción global de cuentas Long vs Short en Binance Futuros (15m).">L/S Ratio: —</span>
+                  <span id="fctx-basis" title="Diferencia porcentual entre Mark Price e Index Price (prima de futuros).">Basis: —</span>
+                  <span id="fctx-spread" title="Spread actual bid/ask en el libro de órdenes de Futuros.">Spread: —</span>
+                </div>
 
                 <details class="ctx-breakdown" style="margin-top:8px;">
                   <summary>Simulador histórico de Futuros (TP/SL + comisiones reales)</summary>
@@ -371,9 +403,23 @@
             <div id="fut-acct-waterfall" class="acct-waterfall" style="margin-bottom:10px;">
               <div class="empty">Calculando informe contable de tus operaciones...</div>
             </div>
+            <div class="acct-two-col" style="margin-bottom:10px;">
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Dirección</th><th>Ops</th><th>Ganadas</th><th>Neto</th></tr></thead>
+                  <tbody id="fut-tbody-byside"><tr><td colspan="4" class="empty">—</td></tr></tbody>
+                </table>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Etiqueta / motivo</th><th>Ops</th><th>Ganadas</th><th>Neto</th></tr></thead>
+                  <tbody id="fut-tbody-bytag"><tr><td colspan="4" class="empty">—</td></tr></tbody>
+                </table>
+              </div>
+            </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Fecha</th><th>Par</th><th>Lado</th><th>Apal.</th><th>Margen</th><th>Entrada</th><th>Salida / Actual</th><th>TP / SL</th><th>Bruto</th><th>Fee</th><th>Neto</th><th>ROE %</th><th>Estado</th><th>Gráfico</th></tr></thead>
+                <thead><tr><th>Fecha</th><th>Par</th><th>Lado</th><th>Apal.</th><th>Margen</th><th>Entrada</th><th>Salida / Actual</th><th>TP / SL</th><th>Bruto</th><th>Fee</th><th>Neto</th><th>ROE %</th><th>Estado</th><th>Acciones</th></tr></thead>
                 <tbody id="fut-tbody-events"><tr><td colspan="14" class="empty">Sin registros aún.</td></tr></tbody>
               </table>
             </div>

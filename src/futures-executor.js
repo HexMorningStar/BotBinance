@@ -34,13 +34,17 @@ async function previewFuturesOrder({
   leverage = 2,
   tpPct = 1.5,
   slPct = 1.0,
+  orderType = 'MARKET',
+  entryTag = '',
 }) {
   const pair = String(symbol || 'BTCUSDT').trim().toUpperCase();
   const dir = String(side || 'LONG').toUpperCase() === 'SHORT' ? 'SHORT' : 'LONG';
+  const mode = String(orderType || 'MARKET').toUpperCase() === 'LIMIT' ? 'LIMIT' : 'MARKET';
   const margin = Number(marginUsdt);
   const lev = Math.floor(Number(leverage));
   const tp = Number(tpPct);
   const sl = Number(slPct);
+  const cleanTag = String(entryTag || '').replace(/[\r\n,]+/g, ' ').trim().slice(0, 50);
 
   if (!Number.isFinite(margin) || margin <= 0) throw new Error('El margen debe ser mayor a 0 USDT.');
   if (!Number.isFinite(lev) || lev < 1 || lev > config.futuresMaxLeverage) {
@@ -49,20 +53,25 @@ async function previewFuturesOrder({
   if (!Number.isFinite(tp) || tp < 0.2) throw new Error('TP% debe ser al menos 0.2%.');
   if (!Number.isFinite(sl) || sl < 0.2) throw new Error('SL% debe ser al menos 0.2%.');
 
-  const [filters, premium, lastPrice] = await Promise.all([
+  const [filters, premium, lastPrice, book] = await Promise.all([
     fx.getContractFilters(pair),
     fx.getPremiumIndex(pair),
     fx.getLastPrice(pair),
+    fx.getOrderBookSnapshot(pair, 5).catch(() => null),
   ]);
 
-  const entryRef = lastPrice > 0 ? lastPrice : premium.markPrice;
+  const rawRef = lastPrice > 0 ? lastPrice : premium.markPrice;
+  const isLong = dir === 'LONG';
+  // Si es LIMIT post-only (GTX), coloca 0.02% mejor que el precio actual para asegurar maker
+  const entryRef = mode === 'LIMIT'
+    ? Number(fx.formatByStep(isLong ? rawRef * 0.9998 : rawRef * 1.0002, filters.tickSize))
+    : rawRef;
   const rawNotional = margin * lev;
   const rawQty = rawNotional / entryRef;
   const qty = fx.floorToStep(rawQty, filters.stepSize);
   const qtyStr = fx.formatByStep(qty, filters.stepSize);
   const actualNotional = qty * entryRef;
 
-  const isLong = dir === 'LONG';
   const tpPriceRaw = isLong ? entryRef * (1 + tp / 100) : entryRef * (1 - tp / 100);
   const slPriceRaw = isLong ? entryRef * (1 - sl / 100) : entryRef * (1 + sl / 100);
   const tpPriceStr = fx.formatByStep(tpPriceRaw, filters.tickSize);
@@ -74,8 +83,9 @@ async function previewFuturesOrder({
   const liqPrice = Number(fx.formatByStep(liqRaw, filters.tickSize));
   const liqDistPct = entryRef > 0 ? Number((Math.abs(entryRef - liqPrice) / entryRef * 100).toFixed(2)) : 0;
 
-  const roundTripFeeRate = (config.futuresEstTakerFeePct / 100) * 2;
-  const estFeesUsdt = actualNotional * roundTripFeeRate;
+  const entryFeeRate = mode === 'LIMIT' ? config.futuresEstMakerFeePct / 100 : config.futuresEstTakerFeePct / 100;
+  const exitFeeRate = config.futuresEstTakerFeePct / 100;
+  const estFeesUsdt = actualNotional * (entryFeeRate + exitFeeRate);
   const grossTpUsdt = Math.abs(tpPrice - entryRef) * qty;
   const grossSlUsdt = Math.abs(entryRef - slPrice) * qty;
   const netTpUsdt = grossTpUsdt - estFeesUsdt;
@@ -85,6 +95,10 @@ async function previewFuturesOrder({
   const markDiffPct = premium.markPrice > 0
     ? Number(((Math.abs(entryRef - premium.markPrice) / premium.markPrice) * 100).toFixed(3))
     : 0;
+  const basisPct = premium.indexPrice > 0
+    ? Number((((premium.markPrice - premium.indexPrice) / premium.indexPrice) * 100).toFixed(4))
+    : 0;
+  const spreadPct = book ? Number(book.spreadPct || 0) : 0;
 
   const fundingCost8hUsdt = Number((actualNotional * premium.lastFundingRate * (isLong ? 1 : -1)).toFixed(4));
 
@@ -104,8 +118,13 @@ async function previewFuturesOrder({
   if (riskReward !== null && riskReward < 1.2) {
     warnings.push(`Relación R:R neta baja (1:${riskReward}). Busca idealmente ≥ 1:1.3.`);
   }
-  if (Math.abs(premium.lastFundingPct) >= 0.05) {
+  if (Math.abs(premium.lastFundingPct) >= 0.08) {
+    warnings.push(`⚠️ Funding EXTREMO (${premium.lastFundingPct}% cada 8h): alto costo de mantenimiento.`);
+  } else if (Math.abs(premium.lastFundingPct) >= 0.05) {
     warnings.push(`Funding rate elevado (${premium.lastFundingPct}% cada 8h).`);
+  }
+  if (spreadPct >= 0.08) {
+    warnings.push(`Spread amplio (${spreadPct}%): baja liquidez momentánea.`);
   }
   if (markDiffPct >= 0.25) {
     warnings.push(`Diferencia alta entre Mark Price y Last Price (${markDiffPct}%).`);
@@ -139,7 +158,11 @@ async function previewFuturesOrder({
     entryPrice: entryRef,
     markPrice: premium.markPrice,
     indexPrice: premium.indexPrice,
+    basisPct,
+    spreadPct,
     markDiffPct,
+    orderType: mode,
+    entryTag: cleanTag,
     tpPrice: tpPriceStr,
     slPrice: slPriceStr,
     liquidationPrice: liqPrice,
@@ -190,9 +213,19 @@ async function executeFuturesOrder(params) {
         liqPrice: pv.liquidationPrice,
         status: 'SIMULACION',
         env,
-        nota: `DRY_RUN (${env}) | ISOLATED ${pv.leverage}x | liq=${pv.liquidationPrice}`,
+        entryTag: pv.entryTag,
+        orderType: pv.orderType,
+        nota: `DRY_RUN (${env}) | ${pv.orderType} ISOLATED ${pv.leverage}x | liq=${pv.liquidationPrice}${pv.entryTag ? ` | tag=${pv.entryTag}` : ''}`,
       });
       return { simulated: true, preview: pv };
+    }
+
+    // Freno por racha de 2 SL seguidos en el dia UTC (anti revenge-trading)
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const recentToday = db.getFuturesEvents(50).filter((r) => String(r.ts).slice(0, 10) === todayUtc && r.status !== 'SIMULACION');
+    const slStreak = recentToday.slice(0, 2).filter((r) => String(r.close_reason || '').toUpperCase().includes('SL')).length;
+    if (slStreak >= 2) {
+      throw new Error('Freno diario activo: 2 Stop Loss seguidos hoy (UTC). Descansa y retoma mañana.');
     }
 
     if (!config.hasFuturesCredentials()) {
@@ -229,15 +262,20 @@ async function executeFuturesOrder(params) {
     const posSideParam = dualMode ? { positionSide: pv.side } : {};
     const entryCid = `fut-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
-    // 3. Enviar entrada MARKET con clientOrderId idempotente
-    const entryOrder = await fx.placeOrder({
+    // 3. Enviar entrada MARKET o LIMIT post-only (GTX) con clientOrderId idempotente
+    const entryParams = {
       symbol: pv.symbol,
       side: openSide,
-      type: 'MARKET',
+      type: pv.orderType === 'LIMIT' ? 'LIMIT' : 'MARKET',
       quantity: pv.quantity,
       newClientOrderId: entryCid,
       ...posSideParam,
-    });
+    };
+    if (pv.orderType === 'LIMIT') {
+      entryParams.price = String(pv.entryPrice);
+      entryParams.timeInForce = 'GTX';
+    }
+    const entryOrder = await fx.placeOrder(entryParams);
 
     // 4. Colocar TP y SL protegidos con MARK_PRICE y closePosition=true (evita posiciones fantasma)
     let tpOrder = null;
@@ -339,9 +377,83 @@ async function closePositionMarket(symbol) {
   }
 }
 
+async function moveSlToBreakEvenFutures(symbol) {
+  if (inFlight) throw new Error('Hay otra operación de Futuros en curso.');
+  inFlight = true;
+  try {
+    const pair = String(symbol || '').trim().toUpperCase();
+    const [acct, filters, openOrders, dualMode] = await Promise.all([
+      fx.getAccountOverview(),
+      fx.getContractFilters(pair),
+      fx.getOpenOrders(pair),
+      fx.getPositionModeDual().catch(() => false),
+    ]);
+    const pos = acct.positions.find((p) => p.symbol === pair);
+    if (!pos) throw new Error(`No hay posición abierta en ${pair}.`);
+
+    const feeRoundTrip = (config.futuresEstTakerFeePct / 100) * 2;
+    const isLong = pos.side === 'LONG';
+    const beRaw = isLong
+      ? pos.entryPrice * (1 + feeRoundTrip + 0.0002)
+      : pos.entryPrice * (1 - feeRoundTrip - 0.0002);
+    const bePriceStr = fx.formatByStep(beRaw, filters.tickSize);
+
+    // Cancelar solo las ordenes STOP_MARKET previas (conservando TP)
+    const oldStops = (openOrders || []).filter((o) => o.type === 'STOP_MARKET');
+    for (const o of oldStops) {
+      await fx.cancelOrder(pair, o.orderId).catch(() => {});
+    }
+
+    const closeSide = isLong ? 'SELL' : 'BUY';
+    const slParams = {
+      symbol: pair,
+      side: closeSide,
+      type: 'STOP_MARKET',
+      stopPrice: bePriceStr,
+      closePosition: 'true',
+      workingType: 'MARK_PRICE',
+    };
+    if (dualMode) slParams.positionSide = pos.side;
+    const newSl = await fx.placeOrder(slParams);
+
+    return { ok: true, symbol: pair, bePrice: bePriceStr, orderId: newSl.orderId };
+  } finally {
+    inFlight = false;
+  }
+}
+
+async function auditOpenPositionsSafety() {
+  if (!config.hasFuturesCredentials() || config.futuresDryRun) return { checked: false };
+  try {
+    const [acct, openOrders] = await Promise.all([
+      fx.getAccountOverview(),
+      fx.getOpenOrders(),
+    ]);
+    const missingSl = [];
+    for (const pos of acct.positions || []) {
+      const hasStop = (openOrders || []).some(
+        (o) => o.symbol === pos.symbol && o.type === 'STOP_MARKET'
+      );
+      if (!hasStop) {
+        missingSl.push(pos);
+        await notifier.enviarAlerta(
+          `🚨 URGENTE FUTUROS: ${pos.symbol} SIN STOP LOSS`,
+          `Tienes una posición abierta (${pos.side} ${Math.abs(pos.positionAmt)}) sin orden STOP_MARKET de protección.\nEntra a /futuros de inmediato para protegerla o cerrarla.`,
+          { priority: 'critical', category: 'futures_orphan', symbol: pos.symbol }
+        );
+      }
+    }
+    return { checked: true, openCount: (acct.positions || []).length, missingSl: missingSl.length };
+  } catch (_) {
+    return { checked: false };
+  }
+}
+
 module.exports = {
   estimateLiquidationPrice,
   previewFuturesOrder,
   executeFuturesOrder,
   closePositionMarket,
+  moveSlToBreakEvenFutures,
+  auditOpenPositionsSafety,
 };

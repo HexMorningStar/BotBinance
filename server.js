@@ -466,19 +466,27 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/futures/market') {
       const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
-      const [filters, premium, lastPrice, openInterest, fundingHistory] = await Promise.all([
+      const [filters, premium, lastPrice, openInterest, fundingHistory, longShortRatio, book] = await Promise.all([
         futuresExchange.getContractFilters(symbol),
         futuresExchange.getPremiumIndex(symbol),
         futuresExchange.getLastPrice(symbol),
         futuresExchange.getOpenInterest(symbol).catch(() => null),
         futuresExchange.getFundingHistory(symbol, 8).catch(() => []),
+        futuresExchange.getGlobalLongShortRatio(symbol, '15m').catch(() => null),
+        futuresExchange.getOrderBookSnapshot(symbol, 5).catch(() => null),
       ]);
+      const basisPct = premium && premium.indexPrice > 0
+        ? Number((((premium.markPrice - premium.indexPrice) / premium.indexPrice) * 100).toFixed(4))
+        : 0;
       return sendJson(res, 200, {
         symbol,
         filters,
         premium,
         lastPrice,
         openInterest,
+        longShortRatio,
+        basisPct,
+        spreadPct: book ? book.spreadPct : null,
         fundingHistory,
       });
     }
@@ -598,6 +606,11 @@ const server = http.createServer(async (req, res) => {
       let tpHits = 0;
       let slHits = 0;
       let inProgress = 0;
+      const bySide = {
+        LONG: { trades: 0, wins: 0, net: 0 },
+        SHORT: { trades: 0, wins: 0, net: 0 },
+      };
+      const byTagMap = new Map();
 
       const evaluated = events.map((ev) => {
         const entryMs = Date.parse(ev.ts) || 0;
@@ -608,12 +621,16 @@ const server = http.createServer(async (req, res) => {
         const margin = Number(ev.margin_usdt || 0);
         const notional = Number(ev.notional_usdt || entry * qty);
         const isLong = ev.side === 'LONG';
+        const isLimit = String(ev.order_type || '').toUpperCase() === 'LIMIT';
+        const feeRate = isLimit
+          ? (config.futuresEstMakerFeePct + config.futuresEstTakerFeePct) / 100
+          : roundTripFeeRate;
         const bars = (klineMap[ev.symbol] || []).filter((b) => b.closeTime >= entryMs);
         const livePrice = Number(priceMap[ev.symbol] || entry);
 
-        let outcome = ev.status === 'SIMULACION' ? 'EN CURSO' : ev.status;
-        let exitPrice = livePrice;
-        let exitTime = null;
+        let outcome = ev.status === 'SIMULACION' ? 'EN CURSO' : ev.status === 'CLOSED_MANUAL' ? 'CERRADA' : ev.status;
+        let exitPrice = ev.status === 'CLOSED_MANUAL' && ev.exit_price ? Number(ev.exit_price) : livePrice;
+        let exitTime = ev.closed_at || null;
 
         if (ev.status === 'SIMULACION' && entry > 0 && tp > 0 && sl > 0) {
           for (const b of bars) {
@@ -649,7 +666,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         const grossPnl = isLong ? (exitPrice - entry) * qty : (entry - exitPrice) * qty;
-        const fees = notional * roundTripFeeRate;
+        const fees = notional * feeRate;
         const netPnl = grossPnl - fees;
         const roePct = margin > 0 ? (netPnl / margin) * 100 : 0;
 
@@ -661,6 +678,18 @@ const server = http.createServer(async (req, res) => {
         else totalGrossLoss += grossPnl;
         totalFees += fees;
         totalNet += netPnl;
+
+        const sk = isLong ? 'LONG' : 'SHORT';
+        bySide[sk].trades += 1;
+        if (netPnl >= 0) bySide[sk].wins += 1;
+        bySide[sk].net += netPnl;
+
+        const tagKey = String(ev.entry_tag || '').trim() || 'Sin etiqueta';
+        if (!byTagMap.has(tagKey)) byTagMap.set(tagKey, { tag: tagKey, trades: 0, wins: 0, net: 0 });
+        const bt = byTagMap.get(tagKey);
+        bt.trades += 1;
+        if (netPnl >= 0) bt.wins += 1;
+        bt.net += netPnl;
 
         return {
           ...ev,
@@ -688,8 +717,31 @@ const server = http.createServer(async (req, res) => {
           totalNet: Number(totalNet.toFixed(4)),
           feeRoundTripPct: Number((roundTripFeeRate * 100).toFixed(3)),
         },
+        bySide: {
+          LONG: { ...bySide.LONG, net: Number(bySide.LONG.net.toFixed(4)) },
+          SHORT: { ...bySide.SHORT, net: Number(bySide.SHORT.net.toFixed(4)) },
+        },
+        byTag: Array.from(byTagMap.values()).map((t) => ({ ...t, net: Number(t.net.toFixed(4)) })),
         trades: evaluated,
       });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/close-simulation') {
+      const body = await readJsonBody(req);
+      const id = Number(body.id);
+      const symbol = String(body.symbol || '').trim().toUpperCase();
+      if (!Number.isFinite(id) || !symbol) {
+        return sendJson(res, 400, { error: 'Falta id o symbol.' });
+      }
+      const exitPrice = await futuresExchange.getLastPrice(symbol);
+      const ok = db.closeFuturesSimulation(id, { exitPrice, closeReason: 'MANUAL' });
+      return sendJson(res, 200, { ok, id, exitPrice });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/move-sl-be') {
+      const body = await readJsonBody(req);
+      const resBe = await futuresExecutor.moveSlToBreakEvenFutures(body.symbol);
+      return sendJson(res, 200, resBe);
     }
 
     if (req.method === 'POST' && pathname === '/api/futures/preview') {

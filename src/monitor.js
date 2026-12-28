@@ -67,10 +67,16 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
 
       if (!config.hasTelegram()) return;
 
-      // 3b. Watchdog del User Data Stream (>5 min caido -> alerta critica Telegram) + reconciliacion REST
+      // 3b. Watchdog del User Data Stream (>5 min caido -> alerta critica Telegram) + reconciliacion REST + auditoria SL Futuros
       const health = stream.getHealth();
       if (config.hasCredentials()) {
         stream.reconcileFromRest().catch(() => {});
+      }
+      if (config.hasFuturesCredentials() && !config.futuresDryRun) {
+        try {
+          const futExec = require('./futures-executor');
+          futExec.auditOpenPositionsSafety().catch(() => {});
+        } catch (_) {}
       }
       if (health.downForSec >= 300 && !stream.downAlertSent) {
         stream.downAlertSent = true;

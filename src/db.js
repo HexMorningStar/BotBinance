@@ -124,6 +124,19 @@ function initDb() {
       CREATE INDEX IF NOT EXISTS idx_futures_events_ts ON futures_events(ts);
     `);
 
+    // Migracion controlada: columnas adicionales en futures_events
+    const fCols = db.prepare('PRAGMA table_info(futures_events)').all();
+    const ensureFutCol = (name, def) => {
+      if (!fCols.some((c) => c.name === name)) {
+        db.exec(`ALTER TABLE futures_events ADD COLUMN ${name} ${def}`);
+      }
+    };
+    ensureFutCol('entry_tag', 'TEXT');
+    ensureFutCol('order_type', "TEXT DEFAULT 'MARKET'");
+    ensureFutCol('closed_at', 'TEXT');
+    ensureFutCol('exit_price', 'REAL');
+    ensureFutCol('close_reason', 'TEXT');
+
     // Migracion controlada: columna event_key para idempotencia de executionReport
     const cols = db.prepare('PRAGMA table_info(events)').all();
     if (!cols.some((c) => c.name === 'event_key')) {
@@ -364,8 +377,8 @@ function recordFuturesEvent(ev) {
   if (!initDb()) return false;
   try {
     db.prepare(`
-      INSERT INTO futures_events (ts, symbol, side, leverage, margin_usdt, notional_usdt, qty, entry_price, tp_price, sl_price, liq_price, status, env, nota)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO futures_events (ts, symbol, side, leverage, margin_usdt, notional_usdt, qty, entry_price, tp_price, sl_price, liq_price, status, env, nota, entry_tag, order_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       new Date().toISOString(),
       String(ev.symbol || ''),
@@ -380,9 +393,25 @@ function recordFuturesEvent(ev) {
       Number(ev.liqPrice || 0),
       String(ev.status || ''),
       String(ev.env || 'TESTNET'),
-      String(ev.nota || '').slice(0, 240)
+      String(ev.nota || '').slice(0, 240),
+      String(ev.entryTag || '').slice(0, 50),
+      String(ev.orderType || 'MARKET').slice(0, 20)
     );
     return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function closeFuturesSimulation(id, { exitPrice, closeReason = 'MANUAL' }) {
+  if (!initDb()) return false;
+  try {
+    const info = db.prepare(`
+      UPDATE futures_events
+      SET status = 'CLOSED_MANUAL', exit_price = ?, closed_at = ?, close_reason = ?
+      WHERE id = ? AND status = 'SIMULACION'
+    `).run(Number(exitPrice || 0), new Date().toISOString(), String(closeReason || 'MANUAL'), Number(id));
+    return Number(info.changes || 0) > 0;
   } catch (_) {
     return false;
   }
@@ -393,7 +422,7 @@ function getFuturesEvents(limit = 50) {
   try {
     const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
     return db.prepare(`
-      SELECT id, ts, symbol, side, leverage, margin_usdt, notional_usdt, qty, entry_price, tp_price, sl_price, liq_price, status, env, nota
+      SELECT id, ts, symbol, side, leverage, margin_usdt, notional_usdt, qty, entry_price, tp_price, sl_price, liq_price, status, env, nota, entry_tag, order_type, closed_at, exit_price, close_reason
       FROM futures_events ORDER BY id DESC LIMIT ?
     `).all(safeLimit);
   } catch (_) {
@@ -419,6 +448,7 @@ module.exports = {
   getAlertLogs,
   getAlertLogSummary,
   recordFuturesEvent,
+  closeFuturesSimulation,
   getFuturesEvents,
   isEnabled,
   DB_PATH,
