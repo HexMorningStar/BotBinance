@@ -106,6 +106,7 @@
 
   let wsReconnectTimer = null;
   let restPollTimer = null;
+  let lastWsTickMs = 0;
 
   function stopRestPoll() {
     if (restPollTimer) {
@@ -114,25 +115,29 @@
     }
   }
 
+  async function pollLiveCandleOnce() {
+    try {
+      const data = await api(`/api/futures/klines?symbol=${encodeURIComponent(state.symbol)}&interval=${encodeURIComponent(state.interval)}&limit=20`);
+      const rows = data.candles || [];
+      if (rows.length && state.candleSeries) {
+        const last = rows[rows.length - 1];
+        const bar = {
+          time: Math.floor(last.openTime / 1000),
+          open: last.open, high: last.high, low: last.low, close: last.close,
+        };
+        state.candleSeries.update(bar);
+        $('fc-price').textContent = String(bar.close);
+        state.lastPrice = bar.close;
+      }
+    } catch (_) {}
+  }
+
   function startRestPoll() {
     stopRestPoll();
     $('fc-live-badge').className = 'live-badge on';
     $('fc-live-text').textContent = 'LIVE (5s)';
-    restPollTimer = setInterval(async () => {
-      try {
-        const data = await api(`/api/futures/klines?symbol=${encodeURIComponent(state.symbol)}&interval=${encodeURIComponent(state.interval)}&limit=5`);
-        const rows = data.candles || [];
-        if (rows.length && state.candleSeries) {
-          const last = rows[rows.length - 1];
-          const bar = {
-            time: Math.floor(last.openTime / 1000),
-            open: last.open, high: last.high, low: last.low, close: last.close,
-          };
-          state.candleSeries.update(bar);
-          $('fc-price').textContent = String(bar.close);
-        }
-      } catch (_) {}
-    }, 5000);
+    pollLiveCandleOnce();
+    restPollTimer = setInterval(pollLiveCandleOnce, 5000);
   }
 
   function connectWs() {
@@ -147,23 +152,23 @@
     }
     const stream = `${state.symbol.toLowerCase()}@kline_${state.interval}`;
     let opened = false;
+    lastWsTickMs = 0;
     $('fc-live-badge').className = 'live-badge warn';
     $('fc-live-text').textContent = 'CONECTANDO';
+
+    // Watchdog: si el WS no entrega velas en 4s (bloqueo ISP o stream silencioso), activar LIVE (5s) via servidor Frankfurt
+    const fallbackTimer = setTimeout(() => {
+      if (!opened || Date.now() - lastWsTickMs > 4000) {
+        startRestPoll();
+      }
+    }, 4000);
 
     try {
       const ws = new WebSocket(`wss://fstream.binance.com/ws/${stream}`);
       state.ws = ws;
-      const fallbackTimer = setTimeout(() => {
-        if (!opened) {
-          try { ws.close(); } catch (_) {}
-          startRestPoll();
-        }
-      }, 6000);
 
       ws.onopen = () => {
         opened = true;
-        clearTimeout(fallbackTimer);
-        stopRestPoll();
         $('fc-live-badge').className = 'live-badge on';
         $('fc-live-text').textContent = 'LIVE';
       };
@@ -172,29 +177,34 @@
           const msg = JSON.parse(ev.data);
           const k = msg.k;
           if (!k || !state.candleSeries) return;
+          lastWsTickMs = Date.now();
+          stopRestPoll();
+          $('fc-live-badge').className = 'live-badge on';
+          $('fc-live-text').textContent = 'LIVE';
           const bar = {
             time: Math.floor(Number(k.t) / 1000),
             open: Number(k.o), high: Number(k.h), low: Number(k.l), close: Number(k.c),
           };
           state.candleSeries.update(bar);
           $('fc-price').textContent = String(bar.close);
+          state.lastPrice = bar.close;
         } catch (_) {}
       };
       ws.onerror = () => {
         clearTimeout(fallbackTimer);
-        if (!opened) startRestPoll();
+        if (!lastWsTickMs) startRestPoll();
       };
       ws.onclose = () => {
         clearTimeout(fallbackTimer);
-        if (!opened) {
+        if (!lastWsTickMs) {
           startRestPoll();
         } else {
-          $('fc-live-badge').className = 'live-badge off';
-          $('fc-live-text').textContent = 'RECONECTANDO';
-          wsReconnectTimer = setTimeout(connectWs, 5000);
+          startRestPoll();
+          wsReconnectTimer = setTimeout(connectWs, 15000);
         }
       };
     } catch (_) {
+      clearTimeout(fallbackTimer);
       startRestPoll();
     }
   }
@@ -267,7 +277,10 @@
       const rep = await api('/api/futures/report');
       state.lastReport = rep;
       const s = rep.summary || {};
-      const fmt = (v) => `${Number(v || 0) >= 0 ? '+' : ''}$${Number(v || 0).toFixed(4)}`;
+      const fmt = (v) => {
+        const n = Number(v || 0);
+        return `${n >= 0 ? '+' : '-'}$${Math.abs(n).toFixed(4)}`;
+      };
 
       if (wf) {
         wf.innerHTML = `
@@ -281,7 +294,7 @@
 
       const trades = rep.trades || [];
       eBody.innerHTML = trades.length
-        ? trades.map((r) => {
+        ? trades.map((r, idx) => {
             const pill = r.outcome === 'TP' ? 'sim-pill-tp' : r.outcome === 'SL' ? 'sim-pill-sl' : 'sim-pill-time';
             return `<tr>
               <td class="mono muted">${String(r.ts).replace('T', ' ').slice(0, 19)}</td>
@@ -297,11 +310,27 @@
               <td class="mono ${r.netPnl >= 0 ? 'text-green' : 'text-red'}"><b>${fmt(r.netPnl)}</b></td>
               <td class="mono ${r.roePct >= 0 ? 'text-green' : 'text-red'}">${r.roePct >= 0 ? '+' : ''}${r.roePct}%</td>
               <td><span class="sim-pill ${pill}">${r.outcome}</span></td>
+              <td><button type="button" class="btn btn-outline btn-sm btn-fut-plot" data-idx="${idx}" title="Dibujar entrada, TP, SL y liquidación en el gráfico">Ver</button></td>
             </tr>`;
           }).join('')
-        : '<tr><td colspan="13" class="empty">Sin registros aún.</td></tr>';
+        : '<tr><td colspan="14" class="empty">Sin registros aún.</td></tr>';
+
+      // Si no hay vista previa activa, mostrar en el gráfico la operación EN CURSO más reciente del par actual
+      if (state.priceLines.length === 0) {
+        const activeTrade = trades.find((t) => t.outcome === 'EN CURSO' && t.symbol === state.symbol);
+        if (activeTrade) {
+          drawPreviewLines({
+            symbol: activeTrade.symbol,
+            side: activeTrade.side,
+            entryPrice: activeTrade.entry_price,
+            tpPrice: activeTrade.tp_price,
+            slPrice: activeTrade.sl_price,
+            liquidationPrice: activeTrade.liq_price,
+          });
+        }
+      }
     } catch (err) {
-      if (eBody) eBody.innerHTML = `<tr><td colspan="13" class="empty text-red">${err.message}</td></tr>`;
+      if (eBody) eBody.innerHTML = `<tr><td colspan="14" class="empty text-red">${err.message}</td></tr>`;
     }
   }
 
@@ -696,6 +725,32 @@
     a.click();
     URL.revokeObjectURL(a.href);
   });
+
+  $('fut-tbody-events')?.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest('.btn-fut-plot');
+    if (!btn) return;
+    const t = state.lastReport?.trades?.[Number(btn.dataset.idx)];
+    if (!t) return;
+    if (t.symbol !== state.symbol) {
+      state.symbol = t.symbol;
+      $('fut-symbol').value = t.symbol;
+      await loadKlines(300);
+    }
+    drawPreviewLines({
+      symbol: t.symbol,
+      side: t.side,
+      entryPrice: t.entry_price,
+      tpPrice: t.tp_price,
+      slPrice: t.sl_price,
+      liquidationPrice: t.liq_price,
+    });
+    document.querySelector('#fut-chart')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  // Auto-actualizar informe contable de operaciones cada 10s
+  setInterval(() => {
+    if (!document.hidden) loadFuturesReport().catch(() => {});
+  }, 10000);
 
   refreshAll().catch((err) => showFeedback(err.message, 'err'));
 })();
