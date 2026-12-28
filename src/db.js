@@ -65,6 +65,44 @@ function initDb() {
         nota TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_dust_par ON dust_ledger(par);
+
+      CREATE TABLE IF NOT EXISTS alerts_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        titulo TEXT NOT NULL,
+        categoria TEXT,
+        symbol TEXT,
+        status TEXT NOT NULL,
+        http_status INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 1,
+        error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_alerts_log_ts ON alerts_log(ts);
+
+      CREATE TABLE IF NOT EXISTS price_alerts (
+        id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        target_price REAL NOT NULL,
+        direction TEXT NOT NULL,
+        note TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        triggered_at TEXT,
+        triggered_price REAL
+      );
+
+      CREATE TABLE IF NOT EXISTS context_outcomes (
+        id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        interval TEXT,
+        alert_price REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        pct_4h REAL,
+        pct_24h REAL
+      );
+      CREATE INDEX IF NOT EXISTS idx_outcomes_ts ON context_outcomes(ts);
     `);
 
     // Migracion controlada: columna event_key para idempotencia de executionReport
@@ -244,12 +282,68 @@ function getDustSummary() {
   }
 }
 
+function logAlertDelivery({ titulo, categoria = 'info', symbol = '', status, httpStatus = null, attempts = 1, error = '' }) {
+  if (!initDb()) return false;
+  try {
+    db.prepare(`
+      INSERT INTO alerts_log (ts, titulo, categoria, symbol, status, http_status, attempts, error)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      new Date().toISOString(),
+      String(titulo || '').slice(0, 200),
+      String(categoria || 'info').slice(0, 40),
+      String(symbol || '').slice(0, 20),
+      String(status || 'UNKNOWN'),
+      httpStatus !== null && httpStatus !== undefined ? Number(httpStatus) : null,
+      Number(attempts || 1),
+      String(error || '').slice(0, 300)
+    );
+    // Mantener tabla acotada (ultimos 500 registros)
+    db.exec('DELETE FROM alerts_log WHERE id NOT IN (SELECT id FROM alerts_log ORDER BY id DESC LIMIT 500)');
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function getAlertLogs(limit = 50) {
+  if (!initDb()) return [];
+  try {
+    const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+    return db.prepare(`
+      SELECT id, ts, titulo, categoria, symbol, status, http_status, attempts, error
+      FROM alerts_log ORDER BY id DESC LIMIT ?
+    `).all(safeLimit);
+  } catch (_) {
+    return [];
+  }
+}
+
+function getAlertLogSummary() {
+  if (!initDb()) return { sent: 0, failed: 0, silenced: 0, total: 0 };
+  try {
+    const rows = db.prepare('SELECT status, COUNT(*) as c FROM alerts_log GROUP BY status').all();
+    const out = { sent: 0, failed: 0, silenced: 0, total: 0 };
+    for (const r of rows) {
+      const c = Number(r.c || 0);
+      out.total += c;
+      if (r.status === 'SENT') out.sent += c;
+      else if (r.status === 'FAILED') out.failed += c;
+      else if (r.status === 'SILENCED') out.silenced += c;
+    }
+    return out;
+  } catch (_) {
+    return { sent: 0, failed: 0, silenced: 0, total: 0 };
+  }
+}
+
 function isEnabled() {
   return initDb();
 }
 
 module.exports = {
   initDb,
+  getRawDb: () => (initDb() ? db : null),
   insertEvent,
   getRecentEvents,
   getState,
@@ -261,6 +355,9 @@ module.exports = {
   clearIpRateLimit,
   recordDust,
   getDustSummary,
+  logAlertDelivery,
+  getAlertLogs,
+  getAlertLogSummary,
   isEnabled,
   DB_PATH,
 };

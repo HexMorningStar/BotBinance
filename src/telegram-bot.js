@@ -21,7 +21,9 @@ let polling = false;
 let offset = 0;
 
 async function handleCommand(text, getTrackerItems, stream) {
-  const cmd = String(text || '').trim().split(/\s+/)[0].toLowerCase().replace(/@.+$/, '');
+  const parts = String(text || '').trim().split(/\s+/);
+  const cmd = (parts[0] || '').toLowerCase().replace(/@.+$/, '');
+  const arg = parts[1];
 
   switch (cmd) {
     case '/start':
@@ -32,11 +34,45 @@ async function handleCommand(text, getTrackerItems, stream) {
         '<code>/estado</code> — Saldo, entorno, stream y Kill Switch\n' +
           '<code>/posiciones</code> — Operaciones abiertas en vivo\n' +
           '<code>/contexto</code> — Viabilidad 3TF, S/R y Order Book\n' +
+          '<code>/alertas</code> — Auditoría de entregas y +4h/+24h\n' +
+          '<code>/silenciar [min]</code> — Silencia avisos informativos (0 = reactivar)\n' +
           '<code>/pausa</code> — Activar Kill Switch (pausa compras)\n' +
           '<code>/reanudar</code> — Desactivar Kill Switch',
-        { rawHtml: true }
+        { rawHtml: true, priority: 'critical' }
       );
       break;
+
+    case '/alertas': {
+      const db = require('./db');
+      const alerts = require('./alerts');
+      const sum = db.getAlertLogSummary();
+      const mute = alerts.getMuteStatus();
+      const out = alerts.getOutcomeStats();
+      await notifier.enviarAlerta(
+        '🔔 Auditoría de alertas',
+        `🔇 Silencio informativo: <b>${mute.muted ? `ACTIVO (${mute.remainingMin} min)` : 'OFF'}</b>\n` +
+          `📨 Entregas SQLite: <b>${sum.sent}</b> enviadas · <b>${sum.failed}</b> fallidas · <b>${sum.silenced}</b> silenciadas\n` +
+          `📊 Alertas Favorable: <b>${out.totalAlerts}</b>\n` +
+          `⏱ +4h: ${out.winRate4h !== null ? `<b>${out.winRate4h}%</b> (${out.evaluated4h} eval., prom. ${out.avg4h >= 0 ? '+' : ''}${out.avg4h}%)` : 'pendiente'}\n` +
+          `📆 +24h: ${out.winRate24h !== null ? `<b>${out.winRate24h}%</b> (${out.evaluated24h} eval., prom. ${out.avg24h >= 0 ? '+' : ''}${out.avg24h}%)` : 'pendiente'}`,
+        { rawHtml: true, priority: 'critical' }
+      );
+      break;
+    }
+
+    case '/silenciar': {
+      const alerts = require('./alerts');
+      const mins = arg !== undefined ? parseInt(arg, 10) : 120;
+      const st = alerts.setMuteMinutes(Number.isFinite(mins) ? mins : 120);
+      await notifier.enviarAlerta(
+        st.muted ? '🔇 Alertas informativas silenciadas' : '🔊 Alertas informativas reactivadas',
+        st.muted
+          ? `Silenciadas por <b>${st.remainingMin} min</b>. Las críticas (SL, OCO, Stream caído) <b>SIEMPRE</b> llegarán.`
+          : 'Volverás a recibir alertas de contexto, volumen y soporte/resistencia.',
+        { rawHtml: true, priority: 'critical' }
+      );
+      break;
+    }
 
     case '/estado': {
       let freeUsdt = '—';

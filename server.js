@@ -24,6 +24,7 @@ const telegramReporter = require('./src/telegram-reporter');
 const telegramBot = require('./src/telegram-bot');
 const performance = require('./src/performance');
 const db = require('./src/db');
+const monitor = require('./src/monitor');
 const UserDataStream = require('./src/stream');
 
 auth.validateStartupConfig();
@@ -571,9 +572,25 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         priceAlerts: alerts.listPriceAlerts(),
         outcomeStats: alerts.getOutcomeStats(),
+        mute: alerts.getMuteStatus(),
+        deliverySummary: db.getAlertLogSummary(),
         minScore: config.telegramMinScore,
         cooldownMin: config.telegramAlertCooldownMin,
       });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/alerts/log') {
+      const limit = Math.min(200, Math.max(1, parseInt(urlObj.searchParams.get('limit') || '50', 10)));
+      return sendJson(res, 200, {
+        summary: db.getAlertLogSummary(),
+        logs: db.getAlertLogs(limit),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/alerts/mute') {
+      const body = await readJsonBody(req);
+      const minutes = Number(body.minutes ?? 120);
+      return sendJson(res, 200, alerts.setMuteMinutes(minutes));
     }
 
     if (req.method === 'POST' && pathname === '/api/alerts') {
@@ -1272,6 +1289,7 @@ server.listen(PORT, HOST, () => {
 
 async function shutdown(signal) {
   console.log(`\nRecibido ${signal}. Cerrando servidor y stream de forma segura...`);
+  monitor.stopMonitor();
   telegramBot.stop();
   await stream.stop();
   server.close(() => process.exit(0));
@@ -1280,116 +1298,9 @@ async function shutdown(signal) {
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
-// Monitor periodico inteligente (Break-even, alertas de precio, eventos Favorable/Volatilidad con cooldown, outcomes +4h/+24h y reporte)
-const MONITOR_INTERVAL_MS = 2 * 60 * 1000;
-setInterval(async () => {
-  try {
-    // 1. Obtener precios actuales de pares vigilados + pares con alertas de precio
-    const activeAlerts = alerts.listPriceAlerts().filter((a) => a.active);
-    const symbolsToFetch = new Set([
-      ...config.telegramWatchSymbols,
-      ...activeAlerts.map((a) => a.symbol),
-    ]);
-    const priceMap = {};
-    for (const sym of symbolsToFetch) {
-      try {
-        priceMap[sym] = await exchange.getTickerPrice(sym);
-      } catch (_) {}
-    }
-
-    // 2. Evaluar resultados posteriores (+4h / +24h) de alertas previas
-    alerts.evaluatePendingOutcomes(priceMap);
-
-    // 3. Evaluar alertas personalizadas de precio
-    const triggered = alerts.evaluatePriceAlerts(priceMap);
-    for (const a of triggered) {
-      const dirTxt = a.direction === 'above' ? 'superó' : 'bajó de';
-      broadcastEvent('log', {
-        level: 'ok',
-        message: `Alerta de precio: ${a.symbol} ${dirTxt} ${a.targetPrice} (actual ${a.triggeredPrice})`,
-      });
-      if (config.hasTelegram()) {
-        await notifier.enviarAlerta(
-          `🔔 Alerta de precio: ${a.symbol}`,
-          `${a.symbol} ${dirTxt} tu nivel objetivo.\n🎯 Objetivo: <code>${a.targetPrice}</code>\n⏱ Actual: <code>${a.triggeredPrice}</code>` +
-            (a.note ? `\n📝 ${notifier.escapeHtml(a.note)}` : ''),
-          { rawHtml: true }
-        );
-      }
-    }
-
-    if (!config.hasTelegram()) return;
-
-    // 3b. Watchdog del User Data Stream (>5 min caido -> alerta Telegram) + reconciliacion de gaps SL
-    const health = stream.getHealth();
-    if (config.hasCredentials()) {
-      stream.reconcileFromRest().catch(() => {});
-    }
-    if (health.downForSec >= 300 && !stream.downAlertSent) {
-      stream.downAlertSent = true;
-      await notifier.enviarAlerta(
-        '⚠️ User Data Stream caído',
-        `Lleva ${Math.round(health.downForSec / 60)} min desconectado. Reintentando automáticamente.`
-      );
-    }
-
-    // 4. Aviso unico cuando una posicion abierta supera su Break-even
-    for (const it of lastTrackerItems) {
-      if (it.kind !== 'POSITION') continue;
-      const key = String(it.orderListId || it.symbol);
-      if (it.stateLabel === 'EN_GANANCIA' && !notifiedBreakEvenIds.has(key)) {
-        notifiedBreakEvenIds.add(key);
-        await notifier.enviarAlerta(
-          `🟢 ${it.symbol} superó Break-even`,
-          `⏱ Actual: <code>${it.currentPrice}</code>\n🔹 Entrada: <code>${it.entryPrice}</code>\n⚖️ BE: <code>${it.breakEvenPrice}</code>\nYa puedes valorar mover <b>SL a BE</b> desde el Tracker.`,
-          { rawHtml: true }
-        );
-      }
-    }
-
-    // 5. Alertas por EVENTO (solo cuando un par cruza score >= TELEGRAM_MIN_SCORE o Alta volatilidad, con cooldown)
-    for (const sym of config.telegramWatchSymbols) {
-      try {
-        const ctx = await telegramReporter.analyzeSymbolFull(sym, '15m');
-        if (!ctx.available) continue;
-
-        if (ctx.score >= config.telegramMinScore && ctx.statusTone === 'ok') {
-          const cdKey = `fav_${sym}`;
-          if (alerts.canSendEventAlert(cdKey, config.telegramAlertCooldownMin)) {
-            alerts.markEventAlertSent(cdKey);
-            alerts.recordContextAlert({
-              symbol: sym,
-              score: ctx.score,
-              price: ctx.lastPrice,
-              interval: '15m',
-            });
-            await notifier.enviarAlerta(
-              `🟢 Contexto favorable: ${sym} (${ctx.score}/100)`,
-              `${telegramReporter.formatContextBlock(ctx)}\n\n🕯 <i>Evaluado en vela cerrada · solo informativo.</i>`,
-              { rawHtml: true }
-            );
-          }
-        } else if (ctx.statusTone === 'warn') {
-          const cdKey = `vol_${sym}`;
-          if (alerts.canSendEventAlert(cdKey, config.telegramAlertCooldownMin)) {
-            alerts.markEventAlertSent(cdKey);
-            await notifier.enviarAlerta(
-              `🟡 Alta volatilidad: ${sym}`,
-              `${telegramReporter.formatContextBlock(ctx)}\n\n⚠️ <i>Revisa tu Stop Loss antes de operar.</i>`,
-              { rawHtml: true }
-            );
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 6. Reporte periodico de viabilidad y estado de posiciones
-    const reportEveryMs = config.telegramReportMin * 60 * 1000;
-    if (Date.now() - lastTelegramReportMs >= reportEveryMs) {
-      lastTelegramReportMs = Date.now();
-      await telegramReporter.sendFullReport(lastTrackerItems, 'Reporte periódico');
-    }
-  } catch (_) {
-    // no interrumpir servidor
-  }
-}, MONITOR_INTERVAL_MS);
+// Iniciar monitor periodico modular (src/monitor.js)
+monitor.startMonitor({
+  getTrackerItems: () => lastTrackerItems,
+  stream,
+  broadcastEvent,
+});

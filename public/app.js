@@ -19,7 +19,7 @@
         visibleRange: state.tvChart ? state.tvChart.timeScale().getVisibleRange() : null,
       };
       localStorage.setItem(CHART_STATE_KEY, JSON.stringify(payload));
-    } catch (_) {}
+    } catch (_) { }
   }
 
   const savedChart = loadChartState();
@@ -422,7 +422,7 @@
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.26);
-    } catch (_) {}
+    } catch (_) { }
   }
 
   function applyReadOnlyState() {
@@ -731,7 +731,7 @@
     state.multiWsKey = key;
 
     if (state.multiWs) {
-      try { state.multiWs.close(); } catch (_) {}
+      try { state.multiWs.close(); } catch (_) { }
       state.multiWs = null;
     }
     if (syms.length === 0) return;
@@ -749,7 +749,7 @@
         if (d && d.s && d.c) {
           updateTrackerLivePrice(String(d.s).toUpperCase(), Number(d.c));
         }
-      } catch (_) {}
+      } catch (_) { }
     };
   }
 
@@ -1161,7 +1161,7 @@
 
     // Limpia price lines anteriores
     for (const pl of state.priceLines) {
-      try { state.candleSeries.removePriceLine(pl); } catch (_) {}
+      try { state.candleSeries.removePriceLine(pl); } catch (_) { }
     }
     state.priceLines = [];
 
@@ -1200,7 +1200,7 @@
         state.klineWs.onclose = null;
         state.klineWs.onerror = null;
         state.klineWs.close();
-      } catch (_) {}
+      } catch (_) { }
       state.klineWs = null;
     }
   }
@@ -1239,7 +1239,7 @@
         });
         updateHeaderPrice(close);
         updateTrackerLivePrice(state.chartSymbol, close);
-      } catch (_) {}
+      } catch (_) { }
     };
 
     ws.onerror = () => {
@@ -1327,15 +1327,14 @@
 
       const badge = $('ctx-badge');
       badge.textContent = ctx.statusLabel.toUpperCase();
-      badge.className = `badge ${
-        ctx.statusTone === 'ok'
+      badge.className = `badge ${ctx.statusTone === 'ok'
           ? 'badge-green'
           : ctx.statusTone === 'warn'
             ? 'badge-warn'
             : ctx.statusTone === 'err'
               ? 'badge-red'
               : 'badge-neutral'
-      }`;
+        }`;
 
       // Actualizar semáforo de 3 colores
       const tlRed = $('tl-red');
@@ -1353,9 +1352,8 @@
         if (ctx.btcRef) {
           const b = ctx.btcRef;
           btcRefEl.textContent = `BTC 15m:${b.trend15m} · 1h:${b.trend1h} (${b.chg4hPct >= 0 ? '+' : ''}${b.chg4hPct}% 4h)`;
-          btcRefEl.className = `badge ${
-            b.tone === 'ok' ? 'badge-green' : b.tone === 'err' ? 'badge-red' : b.tone === 'warn' ? 'badge-warn' : 'badge-neutral'
-          }`;
+          btcRefEl.className = `badge ${b.tone === 'ok' ? 'badge-green' : b.tone === 'err' ? 'badge-red' : b.tone === 'warn' ? 'badge-warn' : 'badge-neutral'
+            }`;
           btcRefEl.classList.remove('hidden');
         } else {
           btcRefEl.classList.add('hidden');
@@ -1646,16 +1644,16 @@
         else if (row.estado === 'ERROR' || row.estado === 'REJECTED') playChime('error');
         if (row.estado === 'FILLED' || row.estado === 'CANCELED' || row.estado === 'EXPIRED') {
           setTimeout(() => {
-            refreshAll().catch(() => {});
+            refreshAll().catch(() => { });
           }, 400);
         }
-      } catch (_) {}
+      } catch (_) { }
     });
     es.addEventListener('log', (ev) => {
       try {
         const data = JSON.parse(ev.data);
         appendFeed(data.level, data.message);
-      } catch (_) {}
+      } catch (_) { }
     });
     es.addEventListener('stream', (ev) => {
       try {
@@ -1665,7 +1663,7 @@
           state.status.streamMode = data.mode;
           renderStatus();
         }
-      } catch (_) {}
+      } catch (_) { }
     });
     es.addEventListener('killSwitch', (ev) => {
       try {
@@ -1674,7 +1672,7 @@
           state.status.killSwitch = data.active;
           renderStatus();
         }
-      } catch (_) {}
+      } catch (_) { }
     });
   }
 
@@ -1838,26 +1836,59 @@
     try {
       const data = await api('/api/alerts');
       const s = data && data.outcomeStats;
-      if (!s || !s.totalAlerts) {
-        body.textContent = 'Aún no hay alertas FAVORABLE registradas en producción.';
-        return;
-      }
-      const rows = (s.recent || [])
-        .map((o) => {
-          const t = String(o.createdAt || '').replace('T', ' ').slice(0, 16);
-          const p4 = o.pct4h !== null && o.pct4h !== undefined ? `${o.pct4h >= 0 ? '+' : ''}${o.pct4h}%` : 'pend.';
-          const p24 = o.pct24h !== null && o.pct24h !== undefined ? `${o.pct24h >= 0 ? '+' : ''}${o.pct24h}%` : 'pend.';
-          return `<div class="mono" style="font-size:11px; padding:2px 0; border-bottom:1px dashed var(--border);">${escapeHtml(t)} · <b>${escapeHtml(o.symbol)}</b> (${o.score}pts @ ${escapeHtml(String(o.alertPrice))}) → 4h: <b>${p4}</b> · 24h: <b>${p24}</b></div>`;
+      const dSum = (data && data.deliverySummary) || { sent: 0, failed: 0, silenced: 0 };
+      const mute = (data && data.mute) || { muted: false, remainingMin: 0 };
+
+      const cal = (s && s.calibration) || {};
+      const calRows = ['65-69', '70-74', '75+']
+        .map((k) => {
+          const b = cal[k] || { total: 0, eval4h: 0, winRate4h: null, avg4h: null, avg24h: null };
+          return `<tr><td class="mono"><b>${k}</b></td><td class="mono">${b.total}</td><td class="mono">${b.eval4h}</td><td class="mono">${b.winRate4h !== null ? `${b.winRate4h}%` : '—'}</td><td class="mono">${b.avg4h !== null ? `${b.avg4h >= 0 ? '+' : ''}${b.avg4h}%` : '—'}</td><td class="mono">${b.avg24h !== null ? `${b.avg24h >= 0 ? '+' : ''}${b.avg24h}%` : '—'}</td></tr>`;
         })
         .join('');
-      body.innerHTML =
+
+      const auditBar =
         `<div class="ctx-bt-kpis" style="margin-bottom:6px;">
-          <div class="ctx-bt-kpi"><span>Total alertas</span><b class="mono">${s.totalAlerts}</b></div>
-          <div class="ctx-bt-kpi"><span>Acierto +4h</span><b class="mono">${s.winRate4h !== null ? `${s.winRate4h}% (${s.evaluated4h})` : `0 eval.`}</b></div>
-          <div class="ctx-bt-kpi"><span>Prom. +4h</span><b class="mono">${s.avg4h !== null ? `${s.avg4h >= 0 ? '+' : ''}${s.avg4h}%` : '—'}</b></div>
-          <div class="ctx-bt-kpi"><span>Acierto +24h</span><b class="mono">${s.winRate24h !== null ? `${s.winRate24h}% (${s.evaluated24h})` : `0 eval.`}</b></div>
-          <div class="ctx-bt-kpi"><span>Prom. +24h</span><b class="mono">${s.avg24h !== null ? `${s.avg24h >= 0 ? '+' : ''}${s.avg24h}%` : '—'}</b></div>
-        </div>${rows}`;
+          <div class="ctx-bt-kpi"><span>Entregas SQLite</span><b class="mono">${dSum.sent} OK / ${dSum.failed} fail</b></div>
+          <div class="ctx-bt-kpi"><span>Silenciadas</span><b class="mono">${dSum.silenced}</b></div>
+          <div class="ctx-bt-kpi"><span>Estado avisos</span><b class="mono">${mute.muted ? `MUTE ${mute.remainingMin}m` : 'ACTIVOS'}</b></div>
+          <div class="ctx-bt-kpi"><span>Total Favorable</span><b class="mono">${s ? s.totalAlerts : 0}</b></div>
+          <div class="ctx-bt-kpi"><span>Acierto +4h</span><b class="mono">${s && s.winRate4h !== null ? `${s.winRate4h}% (${s.evaluated4h})` : '0 eval.'}</b></div>
+          <div class="ctx-bt-kpi"><span>Acierto +24h</span><b class="mono">${s && s.winRate24h !== null ? `${s.winRate24h}% (${s.evaluated24h})` : '0 eval.'}</b></div>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px;">
+          <button type="button" class="btn btn-outline btn-sm btn-alert-mute" data-min="${mute.muted ? 0 : 120}">${mute.muted ? 'Reactivar avisos informativos' : 'Silenciar avisos 2h'}</button>
+          <span class="muted" style="font-size:11px;">Las alertas críticas (SL / OCO / Stream caído) siempre llegan.</span>
+        </div>
+        <table class="sim-table" style="margin-bottom:6px;">
+          <thead><tr><th>Umbral</th><th>Alertas</th><th>Eval. 4h</th><th>Acierto 4h</th><th>Prom. 4h</th><th>Prom. 24h</th></tr></thead>
+          <tbody>${calRows}</tbody>
+        </table>`;
+
+      if (!s || !s.totalAlerts) {
+        body.innerHTML = auditBar + '<div class="muted">Aún no hay alertas FAVORABLE registradas en producción.</div>';
+      } else {
+        const rows = (s.recent || [])
+          .map((o) => {
+            const t = String(o.createdAt || '').replace('T', ' ').slice(0, 16);
+            const p4 = o.pct4h !== null && o.pct4h !== undefined ? `${o.pct4h >= 0 ? '+' : ''}${o.pct4h}%` : 'pend.';
+            const p24 = o.pct24h !== null && o.pct24h !== undefined ? `${o.pct24h >= 0 ? '+' : ''}${o.pct24h}%` : 'pend.';
+            return `<div class="mono" style="font-size:11px; padding:2px 0; border-bottom:1px dashed var(--border);">${escapeHtml(t)} · <b>${escapeHtml(o.symbol)}</b> (${o.score}pts @ ${escapeHtml(String(o.alertPrice))}) → 4h: <b>${p4}</b> · 24h: <b>${p24}</b></div>`;
+          })
+          .join('');
+        body.innerHTML = auditBar + rows;
+      }
+
+      body.querySelector('.btn-alert-mute')?.addEventListener('click', async (mEv) => {
+        const mins = Number(mEv.currentTarget.dataset.min || 0);
+        try {
+          await api('/api/alerts/mute', { method: 'POST', body: JSON.stringify({ minutes: mins }) });
+          showToast(mins > 0 ? 'Alertas informativas silenciadas por 2h.' : 'Alertas informativas reactivadas.', 'ok');
+          $('ctx-outcomes-acc')?.dispatchEvent(new Event('toggle'));
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
     } catch (err) {
       body.textContent = `Error cargando historial: ${err.message}`;
     }
@@ -1942,12 +1973,12 @@
       }
       renderFsTradeHud();
       if (panel.requestFullscreen && !document.fullscreenElement) {
-        panel.requestFullscreen().catch(() => {});
+        panel.requestFullscreen().catch(() => { });
       }
     } else {
       renderFsTradeHud();
       if (document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
+        document.exitFullscreen().catch(() => { });
       }
     }
 
@@ -1956,7 +1987,7 @@
       if (!next) {
         try {
           state.tvChart.applyOptions({ width: 100, height: 100 });
-        } catch (_) {}
+        } catch (_) { }
       }
       const resizeChart = () => {
         const container = $('tv-chart-container');
@@ -2167,7 +2198,7 @@
       if ($('lim-used-badge')) {
         $('lim-used-badge').textContent = `Usado hoy: $${Number(lim.dailyUsedUsdt || 0).toFixed(2)}`;
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   $('sec-limits-form')?.addEventListener('submit', async (ev) => {
@@ -2286,7 +2317,7 @@
   $('btn-logout')?.addEventListener('click', async () => {
     try {
       await api('/api/logout', { method: 'POST', body: JSON.stringify({}) });
-    } catch (_) {}
+    } catch (_) { }
     window.location.href = '/login.html';
   });
   $('btn-preview').addEventListener('click', handlePreview);
@@ -2657,7 +2688,7 @@
       if (sumEl) {
         sumEl.textContent = os.evaluated4h > 0
           ? `Alertas Fav.: ${os.totalAlerts} · +4h: ${os.winRate4h}% pos. (${os.avg4h >= 0 ? '+' : ''}${os.avg4h}%)` +
-            (os.evaluated24h > 0 ? ` · +24h: ${os.winRate24h}% (${os.avg24h >= 0 ? '+' : ''}${os.avg24h}%)` : '')
+          (os.evaluated24h > 0 ? ` · +24h: ${os.winRate24h}% (${os.avg24h >= 0 ? '+' : ''}${os.avg24h}%)` : '')
           : `Alertas Fav.: ${os.totalAlerts} (umbral ≥ ${data.minScore}/100 · cooldown ${data.cooldownMin}m)`;
       }
 
@@ -2679,7 +2710,7 @@
             <button type="button" class="btn btn-outline btn-sm btn-del-alert" data-id="${escapeHtml(a.id)}">Eliminar</button>
           </div>`)
         .join('');
-    } catch (_) {}
+    } catch (_) { }
   }
 
   $('price-alert-form')?.addEventListener('submit', async (ev) => {

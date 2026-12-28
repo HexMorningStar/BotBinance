@@ -306,6 +306,40 @@ async function getSymbolFilters(rawSymbol) {
   }
 }
 
+/**
+ * Obtiene precios actuales de varios pares en una sola peticion batch (/api/v3/ticker/price?symbols=...).
+ * Reduce llamadas REST y rate-limit al escalar el numero de pares vigilados.
+ */
+async function getTickerPricesBatch(symbols = []) {
+  const unique = [...new Set((symbols || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))];
+  const map = {};
+  if (unique.length === 0) return map;
+  if (unique.length === 1) {
+    try {
+      map[unique[0]] = await getTickerPrice(unique[0]);
+    } catch (_) {}
+    return map;
+  }
+  try {
+    const { data } = await http.get('/api/v3/ticker/price', {
+      params: { symbols: JSON.stringify(unique) },
+    });
+    for (const row of Array.isArray(data) ? data : []) {
+      const p = Number(row.price);
+      if (row.symbol && Number.isFinite(p) && p > 0) map[row.symbol] = p;
+    }
+    return map;
+  } catch (_) {
+    // Fallback secuencial si algun simbolo no existe en batch
+    for (const sym of unique) {
+      try {
+        map[sym] = await getTickerPrice(sym);
+      } catch (_) {}
+    }
+    return map;
+  }
+}
+
 const ALLOWED_INTERVALS = new Set(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d']);
 
 /**
@@ -628,6 +662,7 @@ module.exports = {
   getKlinesExtended,
   getOrderBookSnapshot,
   getTickerPrice,
+  getTickerPricesBatch,
   getAccountBalances,
   getTradeFee,
   getFreeBalance,
