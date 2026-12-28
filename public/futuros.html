@@ -2,22 +2,388 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hex Bot · Futuros USDS-M</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Asistente de Ejecución — Binance Futuros USDS-M</title>
+  <meta name="theme-color" content="#0d0d0d" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#0d0d0d" />
   <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="fut-prod-banner" class="prod-banner hidden">
+    ATENCIÓN: FUTUROS EN <strong>PRODUCCIÓN (DINERO REAL)</strong> · Verifica margen, apalancamiento y liquidación
+  </div>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+  <div class="layout-shell">
+    <!-- Mismo menu lateral izquierdo profesional que Spot -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" data-tip="Asistente manual para Binance USDS-M Futures (Testnet / DRY_RUN por defecto).">F</div>
+        <div class="brand-copy">
+          <h1>Binance Futuros</h1>
+          <span>USDS-M · ISOLATED</span>
+        </div>
+        <button id="btn-sidebar-close" class="sidebar-close" type="button" aria-label="Cerrar menú">×</button>
+      </div>
+
+      <nav class="side-nav" aria-label="Navegación Futuros">
+        <div class="side-group-label">Futuros</div>
+        <button class="side-link active" data-section="overview" type="button" title="Resumen y Operar">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span class="side-text">Resumen y Operar</span>
+        </button>
+        <button class="side-link" data-section="viability" type="button" title="Viabilidad y Riesgo">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5 3.5 9.7 8 11 4.5-1.3 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span class="side-text">Viabilidad y Riesgo</span>
+        </button>
+        <button class="side-link" data-section="positions" type="button" title="Posiciones y Funding">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+          <span class="side-text">Posiciones / Funding</span>
+          <span id="nav-fut-pos-count" class="side-pill mono">0</span>
+        </button>
+        <button class="side-link" data-section="accounting" type="button" title="Informe contable">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 4 5-6"/></svg>
+          <span class="side-text">Informe contable</span>
+          <span id="nav-fut-rep-count" class="side-pill mono">0</span>
+        </button>
+
+        <div class="side-group-label" style="margin-top: 10px;">Cambiar módulo</div>
+        <a class="side-link" href="/" style="text-decoration:none;" title="Volver a Binance Spot">
+          <svg class="side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          <span class="side-text">Volver a Spot</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="side-sync mono" id="fut-side-sync">Sync: —</div>
+        <div class="side-status-grid">
+          <span id="fut-keys-badge" class="badge badge-neutral">SIN CLAVES</span>
+          <span class="badge badge-neutral">ISO fijo</span>
+        </div>
+        <button id="btn-collapse" class="side-collapse-btn" type="button" title="Contraer / expandir menú">⇄ Contraer menú</button>
+      </div>
+    </aside>
+
+    <!-- Area principal identica a Spot -->
+    <div class="workspace">
+      <header class="topbar-min">
+        <div class="topbar-left">
+          <button id="btn-menu" class="menu-btn" type="button" aria-label="Abrir menú">☰</button>
+          <div>
+            <h2 id="view-title" class="view-title">Futuros USDS-M · Resumen y Operar</h2>
+            <p class="view-sub">Control manual · ISOLATED fijo · Protección TP/SL con MARK_PRICE</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span id="fut-env-badge" class="badge badge-warn">TESTNET</span>
+          <span id="fut-mode-badge" class="badge badge-neutral">DRY_RUN</span>
+          <span id="fut-lev-cap-badge" class="badge badge-neutral">Tope: 3×</span>
+          <button id="fut-refresh" class="btn btn-outline btn-sm" type="button">Actualizar</button>
+        </div>
+      </header>
+
+      <main class="content-wrap">
+        <!-- VISTA 1: Resumen y Operar -->
+        <section id="view-overview" class="view-section active">
+          <section class="kpi-grid">
+            <div class="kpi-card kpi-safe" data-tip="Balance total en tu billetera de Futuros (requiere FUTURES_API_KEY).">
+              <span class="kpi-label">Balance Futuros</span>
+              <strong id="fk-balance" class="kpi-value mono">—</strong>
+              <span id="fk-avail" class="kpi-hint">Disponible: —</span>
+            </div>
+            <div class="kpi-card kpi-info" data-tip="Ganancia o pérdida no realizada de tus posiciones abiertas.">
+              <span class="kpi-label">PnL no realizado</span>
+              <strong id="fk-upnl" class="kpi-value mono">—</strong>
+              <span id="fk-pos-count" class="kpi-hint">0 posiciones abiertas</span>
+            </div>
+            <div class="kpi-card kpi-warn" data-tip="Tasa de financiamiento que se cobra/paga cada 8h sobre el notional total apalancado.">
+              <span class="kpi-label">Funding Rate (8h)</span>
+              <strong id="fk-funding" class="kpi-value mono">—</strong>
+              <span id="fk-next-funding" class="kpi-hint">Próximo: —</span>
+            </div>
+            <div class="kpi-card kpi-violet" data-tip="Precio de referencia (Mark Price) usado para liquidaciones y disparos de SL/TP.">
+              <span class="kpi-label">Mark / Last Price</span>
+              <strong id="fk-mark" class="kpi-value mono" style="font-size:18px;">—</strong>
+              <span id="fk-oi" class="kpi-hint">Open Interest: —</span>
+            </div>
+          </section>
+
+          <div class="main-grid is-ticket-open" id="fut-main-grid">
+            <!-- Columna izquierda: Ticket manual -->
+            <section class="panel order-panel" id="fut-order-panel">
+              <div class="panel-header" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+                <h2 style="margin:0;">Nueva orden Futuros</h2>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <div class="traffic-light" id="ft-traffic" title="Semáforo de entrada: Verde = condiciones alineadas, Amarillo = precaución/neutral/alta vol., Rojo = alto riesgo.">
+                    <span class="tl-dot tl-red" id="ft-tl-red"></span>
+                    <span class="tl-dot tl-yellow" id="ft-tl-yellow"></span>
+                    <span class="tl-dot tl-green" id="ft-tl-green"></span>
+                  </div>
+                  <span class="badge badge-neutral">Manual</span>
+                </div>
+              </div>
+
+              <div id="ft-assist-box" style="background:var(--surface-2); border:1px solid var(--border); border-left:3px solid var(--duck); border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:11.5px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                  <strong id="ft-assist-label">Analizando mercado...</strong>
+                  <button id="ft-btn-assist" type="button" class="btn btn-outline btn-sm" title="Rellena Dirección, Apalancamiento, Margen (ajustado al stepSize real), TP y SL según el mercado.">✨ Asistir llenado</button>
+                </div>
+                <div id="ft-assist-reason" class="muted" style="margin-top:4px; line-height:1.35;">Evalúa tendencia 3TF, ATR(14), funding y mínimo real del contrato.</div>
+              </div>
+
+              <form id="fut-form" class="form">
+                <div class="field">
+                  <label for="fut-symbol">Contrato perpetuo</label>
+                  <input id="fut-symbol" type="text" value="BTCUSDT" class="mono" required />
+                  <div class="quick-chips" style="margin-top:5px;">
+                    <button type="button" class="chip-btn fut-qp" data-symbol="BTCUSDT">BTC</button>
+                    <button type="button" class="chip-btn fut-qp" data-symbol="ETHUSDT">ETH</button>
+                    <button type="button" class="chip-btn fut-qp" data-symbol="SOLUSDT">SOL</button>
+                    <button type="button" class="chip-btn fut-qp" data-symbol="BNBUSDT">BNB</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Dirección</label>
+                  <div class="side-toggle">
+                    <button type="button" id="btn-side-long" class="side-btn long active">▲ LONG</button>
+                    <button type="button" id="btn-side-short" class="side-btn short">▼ SHORT</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Apalancamiento seguro (ISOLATED)</label>
+                  <div class="lev-pills">
+                    <button type="button" class="lev-btn" data-lev="1">1×</button>
+                    <button type="button" class="lev-btn active" data-lev="2">2×</button>
+                    <button type="button" class="lev-btn" data-lev="3">3×</button>
+                  </div>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="fut-margin">Margen (USDT)</label>
+                    <input id="fut-margin" type="number" step="0.01" min="5" value="50" required />
+                  </div>
+                  <div class="field">
+                    <label for="fut-tp">Meta TP (%)</label>
+                    <input id="fut-tp" type="number" step="0.01" min="0.2" value="1.5" required />
+                  </div>
+                  <div class="field">
+                    <label for="fut-sl">Protección SL (%)</label>
+                    <input id="fut-sl" type="number" step="0.01" min="0.2" value="1.0" required />
+                  </div>
+                </div>
+
+                <div class="actions actions-asymmetric">
+                  <button id="fut-btn-preview" type="button" class="btn btn-outline">Previsualizar</button>
+                  <button id="fut-btn-exec" type="submit" class="btn btn-primary">Simular LONG</button>
+                </div>
+              </form>
+
+              <div id="fut-preview" class="preview-box hidden">
+                <div class="preview-title">
+                  <span>Cálculo de riesgo y liquidación</span>
+                  <span id="fp-notional" class="mono text-blue"></span>
+                </div>
+                <div id="fp-warnings" class="alert alert-warn hidden"></div>
+                <dl class="preview-grid">
+                  <div class="preview-cell cell-blue"><dt>Entrada ref.</dt><dd id="fp-entry" class="mono">—</dd></div>
+                  <div class="preview-cell cell-blue"><dt>Cantidad</dt><dd id="fp-qty" class="mono">—</dd></div>
+                  <div class="preview-cell cell-red"><dt>Liquidación est.</dt><dd id="fp-liq" class="mono text-red">—</dd></div>
+                  <div class="preview-cell cell-violet"><dt>Mín. contrato</dt><dd id="fp-min" class="mono">—</dd></div>
+                  <div class="preview-cell cell-green"><dt>TP (MARK_PRICE)</dt><dd id="fp-tp" class="mono text-green">—</dd></div>
+                  <div class="preview-cell cell-red"><dt>SL (MARK_PRICE)</dt><dd id="fp-sl" class="mono text-red">—</dd></div>
+                  <div class="preview-cell cell-violet"><dt>Fees est. / R:R</dt><dd id="fp-fee-rr" class="mono">—</dd></div>
+                  <div class="preview-cell cell-violet"><dt>Funding 8h est.</dt><dd id="fp-funding" class="mono">—</dd></div>
+                </dl>
+              </div>
+
+              <div id="fut-feedback" class="alert hidden"></div>
+            </section>
+
+            <!-- Columna derecha: Mismo grafico TradingView v5 que Spot -->
+            <section class="panel chart-panel">
+              <div class="chart-header">
+                <div class="chart-title-group">
+                  <h2 id="fc-symbol" class="mono">BTCUSDT</h2>
+                  <span id="fc-live-badge" class="live-badge off"><i class="live-dot"></i><span id="fc-live-text">CONECTANDO</span></span>
+                  <span id="fc-price" class="mono chart-price text-blue">—</span>
+                  <span id="fc-change" class="chart-change mono">—</span>
+                </div>
+                <div class="chart-controls">
+                  <div class="quick-pairs" id="fc-quick-pairs">
+                    <button type="button" class="qp-btn active" data-symbol="BTCUSDT">BTC</button>
+                    <button type="button" class="qp-btn" data-symbol="ETHUSDT">ETH</button>
+                    <button type="button" class="qp-btn" data-symbol="SOLUSDT">SOL</button>
+                    <button type="button" class="qp-btn" data-symbol="BNBUSDT">BNB</button>
+                  </div>
+                  <div class="tf-group" id="fc-tf-group">
+                    <button type="button" class="tf-btn" data-tf="1m">1m</button>
+                    <button type="button" class="tf-btn" data-tf="5m">5m</button>
+                    <button type="button" class="tf-btn active" data-tf="15m">15m</button>
+                    <button type="button" class="tf-btn" data-tf="1h">1h</button>
+                    <button type="button" class="tf-btn" data-tf="4h">4h</button>
+                    <button type="button" class="tf-btn" data-tf="1d">1d</button>
+                  </div>
+                  <button id="fc-toggle-ema" class="btn btn-outline btn-sm ema-on" type="button" title="Mostrar u ocultar medias EMA 20 y EMA 50.">EMA</button>
+                  <button id="fc-fit" class="btn btn-outline btn-sm" type="button" title="Restablecer vista ideal de velas.">Ajustar</button>
+                  <button id="fc-history" class="btn btn-outline btn-sm" type="button" title="Cargar hasta 1,500 velas históricas de Binance USDS-M.">+ Historial</button>
+                  <button id="fc-refresh" class="btn btn-outline btn-sm" type="button" title="Recargar velas y reconectar feed en vivo.">↻</button>
+                  <button id="fc-fullscreen" class="btn btn-outline btn-sm" type="button" title="Abrir gráfico en pantalla completa.">⛶ Pantalla completa</button>
+                </div>
+              </div>
+
+              <div class="chart-wrap">
+                <div id="fc-ohlc" class="chart-ohlc mono hidden"></div>
+                <div id="fut-chart" class="tv-chart"></div>
+              </div>
+
+              <div class="chart-legend">
+                <span class="legend-item"><i class="swatch" style="background:#eab308;"></i>EMA 20</span>
+                <span class="legend-item"><i class="swatch" style="background:#0d0d0d;"></i>EMA 50</span>
+                <span class="legend-item"><i class="swatch sw-blue"></i>Entrada</span>
+                <span class="legend-item"><i class="swatch sw-green"></i>Take Profit</span>
+                <span class="legend-item"><i class="swatch sw-red"></i>Stop Loss</span>
+                <span class="legend-item"><i class="swatch" style="background:#7f1d1d;"></i>Liquidación est.</span>
+                <span class="muted" style="margin-left:auto;">Datos reales USDS-M · sin señales automáticas</span>
+              </div>
+
+              <!-- Contexto de entrada identico a Spot -->
+              <div id="fut-context" class="context-card">
+                <div class="ctx-head">
+                  <div class="ctx-title">
+                    <div class="traffic-light" id="fctx-traffic">
+                      <span class="tl-dot tl-red" id="fctx-tl-red"></span>
+                      <span class="tl-dot tl-yellow" id="fctx-tl-yellow"></span>
+                      <span class="tl-dot tl-green" id="fctx-tl-green"></span>
+                    </div>
+                    <strong>Contexto Futuros (vela cerrada)</strong>
+                    <span id="fctx-badge" class="badge badge-neutral">CALCULANDO...</span>
+                    <span id="fctx-score" class="mono muted" style="font-size:12px;">—/100</span>
+                  </div>
+                  <button id="fctx-refresh" class="btn btn-outline btn-sm" type="button">↻</button>
+                </div>
+                <div class="ctx-metrics">
+                  <div class="ctx-cell"><span>Rango 50v</span><b id="fctx-range" class="mono">—</b></div>
+                  <div class="ctx-cell"><span>RSI (14)</span><b id="fctx-rsi" class="mono">—</b></div>
+                  <div class="ctx-cell"><span>ATR (14)</span><b id="fctx-atr" class="mono">—</b></div>
+                  <div class="ctx-cell"><span>Dist. EMA20</span><b id="fctx-ema" class="mono">—</b></div>
+                  <div class="ctx-cell"><span>Vol. rel.</span><b id="fctx-vol" class="mono">—</b></div>
+                  <div class="ctx-cell"><span>Tend. 1h</span><b id="fctx-htf" class="mono">—</b></div>
+                </div>
+
+                <details class="ctx-breakdown" style="margin-top:8px;">
+                  <summary>Simulador histórico de Futuros (TP/SL + comisiones reales)</summary>
+                  <div class="ctx-tool-body">
+                    <div class="sim-controls">
+                      <label>Velas <select id="fsim-candles"><option value="500">500</option><option value="1000" selected>1,000</option><option value="3000">3,000</option></select></label>
+                      <label>Score mín. <select id="fsim-score"><option value="60">≥60</option><option value="65" selected>≥65</option><option value="70">≥70</option></select></label>
+                      <label>TP % <input id="fsim-tp" type="number" step="0.01" value="1.5" /></label>
+                      <label>SL % <input id="fsim-sl" type="number" step="0.01" value="1.0" /></label>
+                      <button id="fsim-run" type="button" class="btn btn-primary btn-sm">Simular</button>
+                    </div>
+                    <div id="fsim-out" class="muted" style="font-size:12px; margin-top:8px;">Evalúa datos históricos reales de Binance USDS-M (solo lectura).</div>
+                  </div>
+                </details>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- VISTA 2: Viabilidad y Riesgo -->
+        <section id="view-viability" class="view-section">
+          <section class="panel" style="border-top:3px solid #0d0d0d;">
+            <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <h2 style="margin:0;">Estudio de viabilidad y configurador de riesgo</h2>
+                <span id="fv-badge" class="badge badge-neutral">CALCULANDO...</span>
+              </div>
+              <button id="fv-apply" type="button" class="btn btn-primary btn-sm">Aplicar al ticket</button>
+            </div>
+            <div class="sim-controls" style="margin-bottom:10px;">
+              <label>Capital total Futuros ($) <input id="fv-capital" type="number" step="1" min="10" value="128" /></label>
+              <label>Riesgo máx. / op (%) <input id="fv-risk-pct" type="number" step="0.25" min="0.25" max="10" value="1.0" /></label>
+              <label>SL planeado (%) <input id="fv-sl" type="number" step="0.01" min="0.2" max="15" value="1.2" /></label>
+              <label>Apalancamiento <select id="fv-lev"><option value="1">1× (Sin deuda)</option><option value="2" selected>2× (Recomendado)</option><option value="3">3× (Tope seguro)</option></select></label>
+              <label>Escenario rápido <select id="fv-preset"><option value="128">+$100 inyectados ($128)</option><option value="50">Híbrido ($50 Futuros)</option><option value="28">Solo actual ($28)</option></select></label>
+            </div>
+            <div class="ctx-bt-kpis">
+              <div class="ctx-bt-kpi"><span>Riesgo máx. ($)</span><b id="fv-risk-usd" class="mono">—</b></div>
+              <div class="ctx-bt-kpi"><span>Notional sugerido</span><b id="fv-notional" class="mono">—</b></div>
+              <div class="ctx-bt-kpi"><span>Margen requerido</span><b id="fv-margin" class="mono">—</b></div>
+              <div class="ctx-bt-kpi"><span>Mínimo contrato</span><b id="fv-min-notional" class="mono">—</b></div>
+              <div class="ctx-bt-kpi"><span>Liquidación aprox.</span><b id="fv-liq" class="mono text-red">—</b></div>
+              <div class="ctx-bt-kpi"><span>Racha 5 SL seguidos</span><b id="fv-streak5" class="mono text-red">—</b></div>
+            </div>
+            <div id="fv-verdict" class="muted" style="font-size:12px; margin-top:8px; line-height:1.45;"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header"><h2 style="margin:0;">Checklist crítico de seguridad para Futuros</h2></div>
+            <div class="ctx-learn-grid">
+              <div><b>1. Siempre ISOLATED:</b> nunca uses CROSSED; el riesgo se limita al margen de esa sola posición.</div>
+              <div><b>2. Tope 2×–3×:</b> con ~$128 totales, 2× ($50 margen = $100 notional) liquida recién cerca de -49.5%.</div>
+              <div><b>3. MARK_PRICE + closePosition:</b> protege contra mechas artificiales y evita abrir una posición al revés por error.</div>
+              <div><b>4. Funding cada 8h:</b> si es positivo y alto (+0.05%+), mantener un LONG abierto drena tu capital.</div>
+              <div><b>5. Regla del 1%–2%:</b> no arriesgues más de ~$1.30–$2.60 por operación en una cuenta de $128.</div>
+              <div><b>6. Freno diario:</b> tras 2 SL seguidos, pausa hasta el día siguiente UTC.</div>
+            </div>
+          </section>
+        </section>
+
+        <!-- VISTA 3: Posiciones y Funding -->
+        <section id="view-positions" class="view-section">
+          <div class="acct-two-col">
+            <section class="panel data-panel">
+              <div class="panel-header"><h2>Posiciones abiertas en Futuros</h2></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Par</th><th>Lado</th><th>Cant.</th><th>Entrada</th><th>Apal.</th><th>PnL</th><th>Acción</th></tr></thead>
+                  <tbody id="fut-tbody-pos"><tr><td colspan="7" class="empty">Sin posiciones abiertas (o sin claves FUTURES_API_KEY).</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="panel data-panel">
+              <div class="panel-header"><h2>Funding Rate histórico (últimos 8 periodos)</h2></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Fecha (UTC)</th><th>Rate (%)</th><th>Mark Price</th></tr></thead>
+                  <tbody id="fut-tbody-funding"><tr><td colspan="3" class="empty">Cargando...</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- VISTA 4: Informe contable -->
+        <section id="view-accounting" class="view-section">
+          <section class="panel data-panel" style="border-top:3px solid #0d0d0d;">
+            <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
+              <h2 style="margin:0;">Informe contable de Futuros · por operación (aislado de Spot)</h2>
+              <div style="display:flex; gap:6px;">
+                <button id="fut-btn-csv" type="button" class="btn btn-outline btn-sm">Descargar CSV</button>
+                <button id="fut-btn-report-refresh" type="button" class="btn btn-outline btn-sm">Actualizar informe</button>
+              </div>
+            </div>
+            <div id="fut-acct-waterfall" class="acct-waterfall" style="margin-bottom:10px;">
+              <div class="empty">Calculando informe contable de tus operaciones...</div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Fecha</th><th>Par</th><th>Lado</th><th>Apal.</th><th>Margen</th><th>Entrada</th><th>Salida / Actual</th><th>TP / SL</th><th>Bruto</th><th>Fee</th><th>Neto</th><th>ROE %</th><th>Estado</th><th>Gráfico</th></tr></thead>
+                <tbody id="fut-tbody-events"><tr><td colspan="14" class="empty">Sin registros aún.</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+  </div>
+
   <style>
-    .fut-shell { max-width: 1460px; margin: 0 auto; padding: 14px 18px 40px; }
-    .fut-top { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; background:#fff; border:1px solid var(--border); border-left:4px solid var(--duck); border-radius:var(--radius); padding:12px 16px; box-shadow:var(--shadow-sm); margin-bottom:12px; }
-    .fut-brand { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-    .fut-brand h1 { margin:0; font-size:18px; }
-    .fut-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-    .fut-safety { background:#fef3c7; border:1px solid #f59e0b; color:#92400e; border-radius:8px; padding:9px 14px; font-size:12px; margin-bottom:12px; }
-    .fut-safety.is-prod { background:#fee2e2; border-color:#ef4444; color:#991b1b; font-weight:600; }
-    .fut-grid { display:grid; grid-template-columns: 340px minmax(0, 1fr); gap:14px; align-items:start; margin-top:12px; }
-    @media (max-width: 1020px) { .fut-grid { grid-template-columns: 1fr; } }
     .side-toggle { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
     .side-btn { padding:9px; border:1px solid var(--border); border-radius:8px; background:#fff; font-weight:700; cursor:pointer; transition:all .14s ease; }
     .side-btn.long.active { background:#059669; color:#fff; border-color:#059669; }
@@ -25,306 +391,7 @@
     .lev-pills { display:flex; gap:6px; }
     .lev-btn { flex:1; padding:6px; border:1px solid var(--border); border-radius:6px; background:#fff; font-weight:700; font-size:12px; cursor:pointer; }
     .lev-btn.active { background:#0d0d0d; color:var(--duck); border-color:#0d0d0d; }
-    .fut-chart-wrap { width:100%; height:400px; }
-    .fut-kpi-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:10px; }
-    .fut-tables { display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:14px; }
-    @media (max-width: 980px) { .fut-tables { grid-template-columns: 1fr; } }
-    .fut-checklist { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:8px; font-size:12px; }
-    .fut-check-item { background:#fff; border:1px solid var(--border); border-radius:6px; padding:8px 10px; }
   </style>
-</head>
-<body>
-  <div class="fut-shell">
-    <header class="fut-top">
-      <div class="fut-brand">
-        <a href="/" class="btn btn-outline btn-sm" title="Volver al panel de Spot">← Volver a Spot</a>
-        <h1>⚡ Binance Futuros USDS-M</h1>
-        <span id="fut-env-badge" class="badge badge-warn">TESTNET</span>
-        <span id="fut-mode-badge" class="badge badge-neutral">DRY_RUN</span>
-        <span class="badge badge-neutral" title="Bloqueo duro de seguridad: nunca se permite margen CROSSED.">ISOLATED fijo</span>
-        <span id="fut-lev-cap-badge" class="badge badge-neutral">Tope: 3×</span>
-      </div>
-      <div class="fut-actions">
-        <button id="fut-refresh" class="btn btn-outline btn-sm" type="button">Actualizar</button>
-      </div>
-    </header>
-
-    <div id="fut-safety-banner" class="fut-safety">
-      <strong>Entorno de laboratorio seguro:</strong> Futuros está aislado de tu billetera Spot y en modo <strong>TESTNET / DRY_RUN</strong> por defecto. Todos los datos de velas, funding rate, mark price y simulaciones son <strong>reales de Binance USDS-M</strong>. No arriesga dinero real hasta que tú configures claves de producción y desactives <code>FUTURES_DRY_RUN</code>.
-    </div>
-
-    <section class="fut-kpi-grid">
-      <div class="kpi-card kpi-safe" data-tip="Balance total en tu billetera de Futuros (requiere FUTURES_API_KEY).">
-        <span class="kpi-label">Balance Futuros</span>
-        <strong id="fk-balance" class="kpi-value mono">—</strong>
-        <span id="fk-avail" class="kpi-hint">Disponible: —</span>
-      </div>
-      <div class="kpi-card kpi-info" data-tip="Ganancia o pérdida no realizada de tus posiciones abiertas.">
-        <span class="kpi-label">PnL no realizado</span>
-        <strong id="fk-upnl" class="kpi-value mono">—</strong>
-        <span id="fk-pos-count" class="kpi-hint">0 posiciones abiertas</span>
-      </div>
-      <div class="kpi-card kpi-warn" data-tip="Tasa de financiamiento que se cobra/paga cada 8h sobre el notional total apalancado.">
-        <span class="kpi-label">Funding Rate (8h)</span>
-        <strong id="fk-funding" class="kpi-value mono">—</strong>
-        <span id="fk-next-funding" class="kpi-hint">Próximo: —</span>
-      </div>
-      <div class="kpi-card kpi-violet" data-tip="Precio de referencia (Mark Price) usado para liquidaciones y disparos de SL/TP.">
-        <span class="kpi-label">Mark / Last Price</span>
-        <strong id="fk-mark" class="kpi-value mono" style="font-size:18px;">—</strong>
-        <span id="fk-oi" class="kpi-hint">Open Interest: —</span>
-      </div>
-    </section>
-
-    <div class="fut-grid">
-      <!-- Ticket manual aislado -->
-      <section class="panel" style="border-top:3px solid var(--duck);">
-        <div class="panel-header" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
-          <h2 style="margin:0;">Nueva orden Futuros</h2>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <div class="traffic-light" id="ft-traffic" title="Semáforo de entrada para este ticket: Verde = condiciones alineadas, Amarillo = precaución/lateral/alta vol., Rojo = alto riesgo o contra tendencia.">
-              <span class="tl-dot tl-red" id="ft-tl-red"></span>
-              <span class="tl-dot tl-yellow" id="ft-tl-yellow"></span>
-              <span class="tl-dot tl-green" id="ft-tl-green"></span>
-            </div>
-            <span class="badge badge-neutral">Manual</span>
-          </div>
-        </div>
-
-        <div id="ft-assist-box" style="background:var(--surface-2); border:1px solid var(--border); border-left:3px solid var(--duck); border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:11.5px;">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-            <strong id="ft-assist-label">Analizando mercado...</strong>
-            <button id="ft-btn-assist" type="button" class="btn btn-outline btn-sm" title="Rellena Dirección, Apalancamiento, Margen (ajustado al stepSize real), TP y SL según el análisis de mercado. NO ejecuta ninguna orden.">✨ Asistir llenado</button>
-          </div>
-          <div id="ft-assist-reason" class="muted" style="margin-top:4px; line-height:1.35;">Evalúa tendencia 3TF, ATR(14), funding y tamaño mínimo real del contrato.</div>
-        </div>
-
-        <form id="fut-form" class="form">
-          <div class="field">
-            <label for="fut-symbol">Contrato perpetuo</label>
-            <input id="fut-symbol" type="text" value="BTCUSDT" class="mono" required />
-            <div class="quick-chips" style="margin-top:5px;">
-              <button type="button" class="chip-btn fut-qp" data-symbol="BTCUSDT">BTC</button>
-              <button type="button" class="chip-btn fut-qp" data-symbol="ETHUSDT">ETH</button>
-              <button type="button" class="chip-btn fut-qp" data-symbol="SOLUSDT">SOL</button>
-              <button type="button" class="chip-btn fut-qp" data-symbol="BNBUSDT">BNB</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Dirección</label>
-            <div class="side-toggle">
-              <button type="button" id="btn-side-long" class="side-btn long active">▲ LONG</button>
-              <button type="button" id="btn-side-short" class="side-btn short">▼ SHORT</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Apalancamiento seguro (ISOLATED)</label>
-            <div class="lev-pills">
-              <button type="button" class="lev-btn" data-lev="1">1×</button>
-              <button type="button" class="lev-btn active" data-lev="2">2×</button>
-              <button type="button" class="lev-btn" data-lev="3">3×</button>
-            </div>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label for="fut-margin">Margen (USDT)</label>
-              <input id="fut-margin" type="number" step="0.01" min="5" value="50" required />
-            </div>
-            <div class="field">
-              <label for="fut-tp">Meta TP (%)</label>
-              <input id="fut-tp" type="number" step="0.01" min="0.2" value="1.5" required />
-            </div>
-            <div class="field">
-              <label for="fut-sl">Protección SL (%)</label>
-              <input id="fut-sl" type="number" step="0.01" min="0.2" value="1.0" required />
-            </div>
-          </div>
-
-          <div class="actions actions-asymmetric">
-            <button id="fut-btn-preview" type="button" class="btn btn-outline">Previsualizar</button>
-            <button id="fut-btn-exec" type="submit" class="btn btn-primary">Simular LONG</button>
-          </div>
-        </form>
-
-        <div id="fut-preview" class="preview-box hidden">
-          <div class="preview-title">
-            <span>Cálculo de riesgo y liquidación</span>
-            <span id="fp-notional" class="mono text-blue"></span>
-          </div>
-          <div id="fp-warnings" class="alert alert-warn hidden"></div>
-          <dl class="preview-grid">
-            <div class="preview-cell cell-blue"><dt>Entrada ref.</dt><dd id="fp-entry" class="mono">—</dd></div>
-            <div class="preview-cell cell-blue"><dt>Cantidad</dt><dd id="fp-qty" class="mono">—</dd></div>
-            <div class="preview-cell cell-red"><dt>Liquidación est.</dt><dd id="fp-liq" class="mono text-red">—</dd></div>
-            <div class="preview-cell cell-violet"><dt>Mín. contrato</dt><dd id="fp-min" class="mono">—</dd></div>
-            <div class="preview-cell cell-green"><dt>TP (MARK_PRICE)</dt><dd id="fp-tp" class="mono text-green">—</dd></div>
-            <div class="preview-cell cell-red"><dt>SL (MARK_PRICE)</dt><dd id="fp-sl" class="mono text-red">—</dd></div>
-            <div class="preview-cell cell-violet"><dt>Fees est. / R:R</dt><dd id="fp-fee-rr" class="mono">—</dd></div>
-            <div class="preview-cell cell-violet"><dt>Funding 8h est.</dt><dd id="fp-funding" class="mono">—</dd></div>
-          </dl>
-        </div>
-
-        <div id="fut-feedback" class="alert hidden"></div>
-      </section>
-
-      <!-- Grafico live + contexto + simulador historico -->
-      <section class="panel">
-        <div class="chart-header">
-          <div class="chart-title-group">
-            <h2 id="fc-symbol" class="mono">BTCUSDT</h2>
-            <span id="fc-live-badge" class="live-badge off"><i class="live-dot"></i><span id="fc-live-text">CONECTANDO</span></span>
-            <span id="fc-price" class="mono chart-price text-blue">—</span>
-          </div>
-          <div class="chart-controls">
-            <div class="tf-group" id="fc-tf-group">
-              <button type="button" class="tf-btn" data-tf="5m">5m</button>
-              <button type="button" class="tf-btn active" data-tf="15m">15m</button>
-              <button type="button" class="tf-btn" data-tf="1h">1h</button>
-              <button type="button" class="tf-btn" data-tf="4h">4h</button>
-            </div>
-            <button id="fc-history" class="btn btn-outline btn-sm" type="button">+ Historial</button>
-            <button id="fc-fit" class="btn btn-outline btn-sm" type="button">Ajustar</button>
-          </div>
-        </div>
-        <div class="chart-wrap"><div id="fut-chart" class="fut-chart-wrap"></div></div>
-
-        <div id="fut-context" class="context-card" style="margin-top:10px;">
-          <div class="ctx-head">
-            <div class="ctx-title">
-              <strong>Contexto Futuros (vela cerrada)</strong>
-              <span id="fctx-badge" class="badge badge-neutral">CALCULANDO...</span>
-              <span id="fctx-score" class="mono muted" style="font-size:12px;">—/100</span>
-            </div>
-            <button id="fctx-refresh" class="btn btn-outline btn-sm" type="button">↻</button>
-          </div>
-          <div class="ctx-metrics">
-            <div class="ctx-cell"><span>Rango 50v</span><b id="fctx-range" class="mono">—</b></div>
-            <div class="ctx-cell"><span>RSI (14)</span><b id="fctx-rsi" class="mono">—</b></div>
-            <div class="ctx-cell"><span>ATR (14)</span><b id="fctx-atr" class="mono">—</b></div>
-            <div class="ctx-cell"><span>Dist. EMA20</span><b id="fctx-ema" class="mono">—</b></div>
-            <div class="ctx-cell"><span>Vol. rel.</span><b id="fctx-vol" class="mono">—</b></div>
-            <div class="ctx-cell"><span>Tend. 1h</span><b id="fctx-htf" class="mono">—</b></div>
-          </div>
-
-          <details class="ctx-breakdown" style="margin-top:8px;">
-            <summary>Simulador histórico de Futuros (TP/SL + comisiones reales)</summary>
-            <div class="ctx-tool-body">
-              <div class="sim-controls">
-                <label>Velas <select id="fsim-candles"><option value="500">500</option><option value="1000" selected>1,000</option><option value="3000">3,000</option></select></label>
-                <label>Score mín. <select id="fsim-score"><option value="60">≥60</option><option value="65" selected>≥65</option><option value="70">≥70</option></select></label>
-                <label>TP % <input id="fsim-tp" type="number" step="0.01" value="1.5" /></label>
-                <label>SL % <input id="fsim-sl" type="number" step="0.01" value="1.0" /></label>
-                <button id="fsim-run" type="button" class="btn btn-primary btn-sm">Simular</button>
-              </div>
-              <div id="fsim-out" class="muted" style="font-size:12px; margin-top:8px;">Evalúa datos históricos reales de Binance USDS-M (solo lectura).</div>
-            </div>
-          </details>
-
-          <details class="ctx-breakdown" style="margin-top:6px;">
-            <summary>Checklist crítico de seguridad para Futuros</summary>
-            <div class="fut-checklist" style="margin-top:8px;">
-              <div class="fut-check-item"><b>1. Siempre ISOLATED:</b> nunca uses CROSSED; así el riesgo máximo se limita al margen de esa sola posición.</div>
-              <div class="fut-check-item"><b>2. Tope 2×–3×:</b> con ~$128 totales, 2× ($50 margen = $100 notional) liquida recién cerca de -49.5%.</div>
-              <div class="fut-check-item"><b>3. MARK_PRICE + closePosition:</b> protege contra mechas artificiales y evita abrir una posición al revés por error.</div>
-              <div class="fut-check-item"><b>4. Funding cada 8h:</b> si es positivo y alto (+0.05%+), mantener un LONG abierto drena tu capital.</div>
-              <div class="fut-check-item"><b>5. Regla del 1%–2%:</b> no arriesgues más de ~$1.30–$2.60 por operación en una cuenta de $128.</div>
-              <div class="fut-check-item"><b>6. Freno diario:</b> tras 2 SL seguidos, pausa hasta el día siguiente UTC.</div>
-            </div>
-          </details>
-        </div>
-      </section>
-    </div>
-
-    <div class="fut-tables">
-      <section class="panel" style="border-top:3px solid #0d0d0d; grid-column: 1 / -1;">
-        <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <h2 style="margin:0;">Estudio de viabilidad y configurador de riesgo</h2>
-            <span id="fv-badge" class="badge badge-neutral">CALCULANDO...</span>
-          </div>
-          <button id="fv-apply" type="button" class="btn btn-primary btn-sm">Aplicar al ticket</button>
-        </div>
-
-        <div class="sim-controls" style="margin-bottom:10px;">
-          <label>Capital total Futuros ($)
-            <input id="fv-capital" type="number" step="1" min="10" value="128" />
-          </label>
-          <label>Riesgo máx. / op (%)
-            <input id="fv-risk-pct" type="number" step="0.25" min="0.25" max="10" value="1.0" />
-          </label>
-          <label>SL planeado (%)
-            <input id="fv-sl" type="number" step="0.01" min="0.2" max="15" value="1.2" />
-          </label>
-          <label>Apalancamiento
-            <select id="fv-lev">
-              <option value="1">1× (Sin deuda)</option>
-              <option value="2" selected>2× (Recomendado)</option>
-              <option value="3">3× (Tope seguro)</option>
-            </select>
-          </label>
-          <label>Escenario rápido
-            <select id="fv-preset">
-              <option value="128">+$100 inyectados ($128)</option>
-              <option value="50">Híbrido ($50 Futuros)</option>
-              <option value="28">Solo actual ($28)</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="ctx-bt-kpis">
-          <div class="ctx-bt-kpi"><span>Riesgo máx. ($)</span><b id="fv-risk-usd" class="mono">—</b></div>
-          <div class="ctx-bt-kpi"><span>Notional sugerido</span><b id="fv-notional" class="mono">—</b></div>
-          <div class="ctx-bt-kpi"><span>Margen requerido</span><b id="fv-margin" class="mono">—</b></div>
-          <div class="ctx-bt-kpi"><span>Mínimo contrato</span><b id="fv-min-notional" class="mono">—</b></div>
-          <div class="ctx-bt-kpi"><span>Liquidación aprox.</span><b id="fv-liq" class="mono text-red">—</b></div>
-          <div class="ctx-bt-kpi"><span>Racha 5 SL seguidos</span><b id="fv-streak5" class="mono text-red">—</b></div>
-        </div>
-        <div id="fv-verdict" class="muted" style="font-size:12px; margin-top:8px; line-height:1.45;"></div>
-      </section>
-
-      <section class="panel data-panel">
-        <div class="panel-header"><h2>Posiciones abiertas en Futuros</h2></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Par</th><th>Lado</th><th>Cant.</th><th>Entrada</th><th>Apal.</th><th>PnL</th><th>Acción</th></tr></thead>
-            <tbody id="fut-tbody-pos"><tr><td colspan="7" class="empty">Sin posiciones abiertas (o sin claves FUTURES_API_KEY).</td></tr></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel data-panel">
-        <div class="panel-header"><h2>Funding Rate histórico (últimos 8 periodos)</h2></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Fecha (UTC)</th><th>Rate (%)</th><th>Mark Price</th></tr></thead>
-            <tbody id="fut-tbody-funding"><tr><td colspan="3" class="empty">Cargando...</td></tr></tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-
-    <section class="panel data-panel" style="margin-top:14px; border-top:3px solid #0d0d0d;">
-      <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
-        <h2 style="margin:0;">Informe contable de Futuros · por operación (aislado de Spot)</h2>
-        <div style="display:flex; gap:6px;">
-          <button id="fut-btn-csv" type="button" class="btn btn-outline btn-sm">Descargar CSV</button>
-          <button id="fut-btn-report-refresh" type="button" class="btn btn-outline btn-sm">Actualizar informe</button>
-        </div>
-      </div>
-      <div id="fut-acct-waterfall" class="acct-waterfall" style="margin-bottom:10px;">
-        <div class="empty">Calculando informe contable de tus operaciones...</div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Fecha</th><th>Par</th><th>Lado</th><th>Apal.</th><th>Margen</th><th>Entrada</th><th>Salida / Actual</th><th>TP / SL</th><th>Bruto</th><th>Fee</th><th>Neto</th><th>ROE %</th><th>Estado</th><th>Gráfico</th></tr></thead>
-          <tbody id="fut-tbody-events"><tr><td colspan="14" class="empty">Sin registros aún.</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-  </div>
 
   <script src="/vendor/lightweight-charts.js"></script>
   <script src="/futuros.js"></script>
