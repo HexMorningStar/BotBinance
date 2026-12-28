@@ -25,6 +25,8 @@ const telegramBot = require('./src/telegram-bot');
 const performance = require('./src/performance');
 const db = require('./src/db');
 const monitor = require('./src/monitor');
+const futuresExchange = require('./src/futures-exchange');
+const futuresExecutor = require('./src/futures-executor');
 const UserDataStream = require('./src/stream');
 
 auth.validateStartupConfig();
@@ -439,6 +441,156 @@ const server = http.createServer(async (req, res) => {
 
     if (['POST', 'PUT', 'DELETE'].includes(req.method) && pathname.startsWith('/api/')) {
       validarOrigenLocal(req);
+    }
+
+    // --- Pagina separada de Futuros USDS-M (Testnet/DRY_RUN por defecto) ---
+    if (req.method === 'GET' && (pathname === '/futuros' || pathname === '/futuros/')) {
+      return serveStatic(res, '/futuros.html');
+    }
+
+    // --- API aislada de Binance USDS-M Futures (/api/futures/*) ---
+    if (req.method === 'GET' && pathname === '/api/futures/status') {
+      return sendJson(res, 200, {
+        useTestnet: config.futuresUseTestnet,
+        dryRun: config.futuresDryRun,
+        hasCredentials: config.hasFuturesCredentials(),
+        maxLeverage: config.futuresMaxLeverage,
+        maxMarginUsdt: config.futuresMaxMarginUsdt,
+        maxDailyLossUsdt: config.futuresMaxDailyLossUsdt,
+        estTakerFeePct: config.futuresEstTakerFeePct,
+        estMakerFeePct: config.futuresEstMakerFeePct,
+        baseUrl: futuresExchange.baseUrl,
+        wsStreamUrl: futuresExchange.wsStreamUrl,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/futures/market') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const [filters, premium, lastPrice, openInterest, fundingHistory] = await Promise.all([
+        futuresExchange.getContractFilters(symbol),
+        futuresExchange.getPremiumIndex(symbol),
+        futuresExchange.getLastPrice(symbol),
+        futuresExchange.getOpenInterest(symbol).catch(() => null),
+        futuresExchange.getFundingHistory(symbol, 8).catch(() => []),
+      ]);
+      return sendJson(res, 200, {
+        symbol,
+        filters,
+        premium,
+        lastPrice,
+        openInterest,
+        fundingHistory,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/futures/klines') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const limit = Math.min(3000, Math.max(20, parseInt(urlObj.searchParams.get('limit') || '300', 10)));
+      const candles =
+        limit > 1000
+          ? await futuresExchange.getKlinesExtended(symbol, interval, limit)
+          : await futuresExchange.getKlines(symbol, interval, limit);
+      return sendJson(res, 200, { symbol, interval, candles });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/futures/context') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const [candles, htf1, htf2, orderBook, premium] = await Promise.all([
+        futuresExchange.getKlines(symbol, interval, 150),
+        futuresExchange.getKlines(symbol, '1h', 100).catch(() => null),
+        futuresExchange.getKlines(symbol, '4h', 100).catch(() => null),
+        futuresExchange.getOrderBookSnapshot(symbol, 20).catch(() => null),
+        futuresExchange.getPremiumIndex(symbol).catch(() => null),
+      ]);
+      const ctx = analytics.analyzeEntryContext({
+        symbol,
+        interval,
+        candles,
+        htfInterval: '1h',
+        htfCandles: htf1 || candles,
+        htf2Interval: '4h',
+        htf2Candles: htf2 || htf1 || candles,
+        orderBook,
+      });
+      ctx.premium = premium;
+      return sendJson(res, 200, ctx);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/futures/backtest') {
+      const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
+      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const candlesLimit = Math.min(3000, Math.max(200, parseInt(urlObj.searchParams.get('candles') || '1000', 10)));
+      const horizonBars = Math.min(72, Math.max(4, parseInt(urlObj.searchParams.get('horizon') || '16', 10)));
+      const minScore = Math.min(90, Math.max(50, parseInt(urlObj.searchParams.get('minScore') || '65', 10)));
+      const tpPct = Math.min(20, Math.max(0.2, parseFloat(urlObj.searchParams.get('tpPct') || '1.5')));
+      const slPct = Math.min(15, Math.max(0.2, parseFloat(urlObj.searchParams.get('slPct') || '1.0')));
+      const candles = await futuresExchange.getKlinesExtended(symbol, interval, candlesLimit);
+      const bt = analytics.runContextBacktest({
+        symbol,
+        interval,
+        candles,
+        horizonBars,
+        minScore,
+        tpPct,
+        slPct,
+        feePct: config.futuresEstTakerFeePct,
+      });
+      return sendJson(res, 200, bt);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/futures/account') {
+      if (!config.hasFuturesCredentials()) {
+        return sendJson(res, 200, {
+          hasCredentials: false,
+          totalWalletBalance: 0,
+          availableBalance: 0,
+          totalUnrealizedProfit: 0,
+          positions: [],
+          openOrders: [],
+          income: [],
+        });
+      }
+      const [acct, openOrders, income] = await Promise.all([
+        futuresExchange.getAccountOverview(),
+        futuresExchange.getOpenOrders().catch(() => []),
+        futuresExchange.getIncomeHistory(30).catch(() => []),
+      ]);
+      return sendJson(res, 200, {
+        hasCredentials: true,
+        ...acct,
+        openOrders,
+        income,
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/futures/events') {
+      return sendJson(res, 200, { events: db.getFuturesEvents(50) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/preview') {
+      const body = await readJsonBody(req);
+      const pv = await futuresExecutor.previewFuturesOrder(body);
+      return sendJson(res, 200, pv);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/execute') {
+      const body = await readJsonBody(req);
+      const result = await futuresExecutor.executeFuturesOrder(body);
+      return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/close-position') {
+      const body = await readJsonBody(req);
+      const resClose = await futuresExecutor.closePositionMarket(body.symbol);
+      return sendJson(res, 200, resClose);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/cancel-order') {
+      const body = await readJsonBody(req);
+      const resCancel = await futuresExchange.cancelOrder(body.symbol, body.orderId);
+      return sendJson(res, 200, resCancel);
     }
 
     // --- Stream SSE en tiempo real ---

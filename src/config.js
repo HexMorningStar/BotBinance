@@ -114,6 +114,21 @@ const config = {
   hasTelegram() {
     return Boolean(this.telegramBotToken && this.telegramChatId);
   },
+
+  // --- Configuracion aislada de Binance USDS-M Futures (Testnet y DRY_RUN por defecto) ---
+  futuresUseTestnet: parseBoolean(process.env.FUTURES_USE_TESTNET, true),
+  futuresDryRun: parseBoolean(process.env.FUTURES_DRY_RUN, true),
+  futuresApiKey: (process.env.FUTURES_API_KEY || '').trim(),
+  futuresApiSecret: (process.env.FUTURES_API_SECRET || '').trim(),
+  futuresMaxLeverage: Math.max(1, Math.min(5, Math.floor(parseNumber(process.env.FUTURES_MAX_LEVERAGE, 3)))),
+  futuresMaxMarginUsdt: Math.max(5, parseNumber(process.env.FUTURES_MAX_MARGIN_USDT, 50)),
+  futuresMaxDailyLossUsdt: Math.max(1, parseNumber(process.env.FUTURES_MAX_DAILY_LOSS_USDT, 5)),
+  futuresEstTakerFeePct: parseNumber(process.env.FUTURES_EST_TAKER_FEE_PCT, 0.05),
+  futuresEstMakerFeePct: parseNumber(process.env.FUTURES_EST_MAKER_FEE_PCT, 0.02),
+
+  hasFuturesCredentials() {
+    return Boolean(this.futuresApiKey && this.futuresApiSecret);
+  },
 };
 
 module.exports = config;

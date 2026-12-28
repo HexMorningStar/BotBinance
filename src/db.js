@@ -103,6 +103,25 @@ function initDb() {
         pct_24h REAL
       );
       CREATE INDEX IF NOT EXISTS idx_outcomes_ts ON context_outcomes(ts);
+
+      CREATE TABLE IF NOT EXISTS futures_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        leverage INTEGER NOT NULL,
+        margin_usdt REAL,
+        notional_usdt REAL,
+        qty TEXT,
+        entry_price REAL,
+        tp_price REAL,
+        sl_price REAL,
+        liq_price REAL,
+        status TEXT NOT NULL,
+        env TEXT NOT NULL,
+        nota TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_futures_events_ts ON futures_events(ts);
     `);
 
     // Migracion controlada: columna event_key para idempotencia de executionReport
@@ -341,6 +360,47 @@ function isEnabled() {
   return initDb();
 }
 
+function recordFuturesEvent(ev) {
+  if (!initDb()) return false;
+  try {
+    db.prepare(`
+      INSERT INTO futures_events (ts, symbol, side, leverage, margin_usdt, notional_usdt, qty, entry_price, tp_price, sl_price, liq_price, status, env, nota)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      new Date().toISOString(),
+      String(ev.symbol || ''),
+      String(ev.side || ''),
+      Number(ev.leverage || 1),
+      Number(ev.marginUsdt || 0),
+      Number(ev.notionalUsdt || 0),
+      String(ev.qty || ''),
+      Number(ev.entryPrice || 0),
+      Number(ev.tpPrice || 0),
+      Number(ev.slPrice || 0),
+      Number(ev.liqPrice || 0),
+      String(ev.status || ''),
+      String(ev.env || 'TESTNET'),
+      String(ev.nota || '').slice(0, 240)
+    );
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function getFuturesEvents(limit = 50) {
+  if (!initDb()) return [];
+  try {
+    const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+    return db.prepare(`
+      SELECT id, ts, symbol, side, leverage, margin_usdt, notional_usdt, qty, entry_price, tp_price, sl_price, liq_price, status, env, nota
+      FROM futures_events ORDER BY id DESC LIMIT ?
+    `).all(safeLimit);
+  } catch (_) {
+    return [];
+  }
+}
+
 module.exports = {
   initDb,
   getRawDb: () => (initDb() ? db : null),
@@ -358,6 +418,8 @@ module.exports = {
   logAlertDelivery,
   getAlertLogs,
   getAlertLogSummary,
+  recordFuturesEvent,
+  getFuturesEvents,
   isEnabled,
   DB_PATH,
 };
