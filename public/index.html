@@ -792,6 +792,41 @@
       <div class="sec-section">
         <div class="sec-row">
           <div>
+            <strong>Alertas de Telegram (interruptor y modos)</strong>
+            <p class="subtitle">Las alertas críticas (SL, TP, OCO, Stream caído) siempre pasan.</p>
+          </div>
+          <span id="tg-mode-badge" class="badge badge-neutral mono">—</span>
+        </div>
+        <form id="sec-tg-form" class="form" style="margin-top: 8px;">
+          <div class="field-row">
+            <div class="field">
+              <label for="tg-mode">Modo de vigilancia</label>
+              <select id="tg-mode">
+                <option value="off">Apagado (solo críticas)</option>
+                <option value="selectivo">Selectivo (oportunidades únicas)</option>
+                <option value="alta">Alta vigilancia (todo + S/R + reportes)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="tg-min-score">Score mín.</label>
+              <input id="tg-min-score" type="number" step="1" min="55" max="95" required />
+            </div>
+            <div class="field">
+              <label for="tg-cooldown">Cooldown (min)</label>
+              <input id="tg-cooldown" type="number" step="5" min="15" max="1440" required />
+            </div>
+          </div>
+          <div style="display:flex; gap:12px; flex-wrap:wrap; font-size:12px; margin:4px 0 8px;">
+            <label style="display:flex; align-items:center; gap:5px;"><input id="tg-sr" type="checkbox" /> Soporte / Resistencia</label>
+            <label style="display:flex; align-items:center; gap:5px;"><input id="tg-vol" type="checkbox" /> Picos de volumen</label>
+            <label style="display:flex; align-items:center; gap:5px;"><input id="tg-rep" type="checkbox" /> Reportes periódicos</label>
+          </div>
+          <button id="btn-save-tg" type="submit" class="btn btn-primary btn-sm">Guardar configuración Telegram</button>
+        </form>
+      </div>
+      <div class="sec-section">
+        <div class="sec-row">
+          <div>
             <strong>Autenticación en 2 pasos (2FA)</strong>
             <p class="subtitle">Protege tu acceso con Google Authenticator o Authy.</p>
           </div>

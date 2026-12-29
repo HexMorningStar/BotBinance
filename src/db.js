@@ -206,18 +206,34 @@ function getState(key, fallback = null) {
   }
 }
 
+function getJsonState(key, fallback = null) {
+  const raw = getState(key, null);
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
 function setState(key, value) {
   if (!initDb()) return false;
   try {
+    const serialized = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
     db.prepare(`
       INSERT INTO state_kv (key, value, updated_at)
       VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-    `).run(String(key), String(value), new Date().toISOString());
+    `).run(String(key), serialized, new Date().toISOString());
     return true;
   } catch (_) {
     return false;
   }
+}
+
+function setJsonState(key, value) {
+  return setState(key, value !== null && value !== undefined ? JSON.stringify(value) : '');
 }
 
 // --- Sesiones revocadas persistentes ---
@@ -436,7 +452,9 @@ module.exports = {
   insertEvent,
   getRecentEvents,
   getState,
+  getJsonState,
   setState,
+  setJsonState,
   addRevokedSession,
   isSessionRevoked,
   getIpRateLimit,

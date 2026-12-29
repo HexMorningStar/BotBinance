@@ -69,34 +69,92 @@ function ensureMigrated() {
     }
 
     if (Object.keys(cooldowns).length > 0) {
-      const existing = db.getState('alert_cooldowns', {}) || {};
-      db.setState('alert_cooldowns', { ...cooldowns, ...existing });
+      const existing = db.getJsonState('alert_cooldowns', {}) || {};
+      db.setJsonState('alert_cooldowns', { ...cooldowns, ...existing });
     }
-    db.setState('alerts_json_migrated', true);
+    db.setState('alerts_json_migrated', 'true');
   } catch (_) {
     // conservar archivo legacy si fallo
   }
 }
 
+// --- Configuracion dinamica de Telegram (modos: off | selectivo | alta) ---
+const DEFAULT_TG_SETTINGS = {
+  enabled: true,
+  mode: 'selectivo',       // 'off' | 'selectivo' | 'alta'
+  minScore: 78,            // En modo 'selectivo' solo avisa oportunidades muy fuertes
+  cooldownMin: 240,        // Cooldown real persistido en SQLite (min)
+  periodicReports: false,  // Reporte periodico cada N min (off en selectivo)
+  srAlerts: false,         // Toques de soporte/resistencia (solo en 'alta')
+  volSpikeAlerts: true,    // Picos extremos de volumen
+};
+
+function getTelegramSettings() {
+  const saved = db.getJsonState('telegram_settings', null);
+  const merged = { ...DEFAULT_TG_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) };
+  if (!['off', 'selectivo', 'alta'].includes(merged.mode)) merged.mode = 'selectivo';
+  merged.enabled = Boolean(merged.enabled);
+  merged.minScore = Math.min(95, Math.max(55, Math.round(Number(merged.minScore) || 78)));
+  merged.cooldownMin = Math.min(1440, Math.max(15, Math.round(Number(merged.cooldownMin) || 240)));
+  merged.periodicReports = Boolean(merged.periodicReports);
+  merged.srAlerts = Boolean(merged.srAlerts);
+  merged.volSpikeAlerts = Boolean(merged.volSpikeAlerts);
+  return merged;
+}
+
+function setTelegramSettings(patch = {}) {
+  const cur = getTelegramSettings();
+  const next = { ...cur };
+  if (patch.mode && ['off', 'selectivo', 'alta'].includes(patch.mode)) {
+    next.mode = patch.mode;
+    if (patch.mode === 'off') {
+      next.enabled = false;
+    } else if (patch.mode === 'selectivo') {
+      next.enabled = true;
+      next.minScore = patch.minScore !== undefined ? Number(patch.minScore) : 78;
+      next.cooldownMin = patch.cooldownMin !== undefined ? Number(patch.cooldownMin) : 240;
+      next.periodicReports = false;
+      next.srAlerts = false;
+      next.volSpikeAlerts = true;
+    } else if (patch.mode === 'alta') {
+      next.enabled = true;
+      next.minScore = patch.minScore !== undefined ? Number(patch.minScore) : 68;
+      next.cooldownMin = patch.cooldownMin !== undefined ? Number(patch.cooldownMin) : 60;
+      next.periodicReports = true;
+      next.srAlerts = true;
+      next.volSpikeAlerts = true;
+    }
+  }
+  if (patch.enabled !== undefined) next.enabled = Boolean(patch.enabled);
+  if (patch.minScore !== undefined) next.minScore = Math.min(95, Math.max(55, Math.round(Number(patch.minScore) || next.minScore)));
+  if (patch.cooldownMin !== undefined) next.cooldownMin = Math.min(1440, Math.max(15, Math.round(Number(patch.cooldownMin) || next.cooldownMin)));
+  if (patch.periodicReports !== undefined) next.periodicReports = Boolean(patch.periodicReports);
+  if (patch.srAlerts !== undefined) next.srAlerts = Boolean(patch.srAlerts);
+  if (patch.volSpikeAlerts !== undefined) next.volSpikeAlerts = Boolean(patch.volSpikeAlerts);
+
+  db.setJsonState('telegram_settings', next);
+  return next;
+}
+
 // --- Cooldowns anti-spam ---
 function canSendEventAlert(key, cooldownMin = 120) {
   ensureMigrated();
-  const cooldowns = db.getState('alert_cooldowns', {}) || {};
+  const cooldowns = db.getJsonState('alert_cooldowns', {}) || {};
   const lastMs = Number(cooldowns[key] || 0);
   return Date.now() - lastMs >= cooldownMin * 60 * 1000;
 }
 
 function markEventAlertSent(key) {
   ensureMigrated();
-  const cooldowns = db.getState('alert_cooldowns', {}) || {};
+  const cooldowns = db.getJsonState('alert_cooldowns', {}) || {};
   cooldowns[key] = Date.now();
-  db.setState('alert_cooldowns', cooldowns);
+  db.setJsonState('alert_cooldowns', cooldowns);
 }
 
 // --- Confirmacion por 2 lecturas seguidas + histeresis para evitar spam lateral ---
 function evaluateFavorableHysteresis({ symbol, score, statusTone, minScore = 70, cooldownMin = 120 }) {
   ensureMigrated();
-  const states = db.getState('fav_hysteresis', {}) || {};
+  const states = db.getJsonState('fav_hysteresis', {}) || {};
   const cur = states[symbol] || { streak: 0, armed: true };
   const resetFloor = Math.max(40, minScore - 8);
   let shouldAlert = false;
@@ -116,28 +174,28 @@ function evaluateFavorableHysteresis({ symbol, score, statusTone, minScore = 70,
   }
 
   states[symbol] = cur;
-  db.setState('fav_hysteresis', states);
+  db.setJsonState('fav_hysteresis', states);
   return { shouldAlert, streak: cur.streak, armed: cur.armed };
 }
 
 // --- Break-even ya notificado (persistente entre reinicios) ---
 function hasBreakEvenNotified(key) {
   ensureMigrated();
-  const map = db.getState('notified_be_ids', {}) || {};
+  const map = db.getJsonState('notified_be_ids', {}) || {};
   return Boolean(map[String(key)]);
 }
 
 function markBreakEvenNotified(key) {
   ensureMigrated();
-  const map = db.getState('notified_be_ids', {}) || {};
+  const map = db.getJsonState('notified_be_ids', {}) || {};
   map[String(key)] = Date.now();
   // Mantener ultimas 100 claves
   const entries = Object.entries(map);
   if (entries.length > 100) {
     entries.sort((a, b) => Number(b[1]) - Number(a[1]));
-    db.setState('notified_be_ids', Object.fromEntries(entries.slice(0, 100)));
+    db.setJsonState('notified_be_ids', Object.fromEntries(entries.slice(0, 100)));
   } else {
-    db.setState('notified_be_ids', map);
+    db.setJsonState('notified_be_ids', map);
   }
 }
 
@@ -342,6 +400,8 @@ function getOutcomeStats() {
 }
 
 module.exports = {
+  getTelegramSettings,
+  setTelegramSettings,
   canSendEventAlert,
   markEventAlertSent,
   evaluateFavorableHysteresis,

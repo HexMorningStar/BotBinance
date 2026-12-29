@@ -127,19 +127,27 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
         }
       } catch (_) {}
 
-      // 5. Alertas por EVENTO con confirmacion 2 lecturas + histeresis + condiciones de mercado
+      // 5. Alertas por EVENTO segun el modo configurado (off | selectivo | alta)
+      const tgCfg = alerts.getTelegramSettings();
+      if (!tgCfg.enabled || tgCfg.mode === 'off') {
+        return;
+      }
+
+      const isHighMode = tgCfg.mode === 'alta';
+      const volThreshold = isHighMode ? 2.5 : 3.5;
+
       for (const sym of config.telegramWatchSymbols) {
         try {
           const ctx = await telegramReporter.analyzeSymbolFull(sym, '15m');
           if (!ctx.available) continue;
 
-          // 5a. Contexto favorable con doble confirmacion e histeresis
+          // 5a. Contexto favorable con doble confirmacion e histeresis (cooldown REAL en SQLite)
           const hyst = alerts.evaluateFavorableHysteresis({
             symbol: sym,
             score: ctx.score,
             statusTone: ctx.statusTone,
-            minScore: config.telegramMinScore,
-            cooldownMin: config.telegramAlertCooldownMin,
+            minScore: tgCfg.minScore,
+            cooldownMin: tgCfg.cooldownMin,
           });
           if (hyst.shouldAlert) {
             alerts.recordContextAlert({
@@ -149,14 +157,15 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
               interval: '15m',
             });
             const btcExtra = sym !== 'BTCUSDT' ? `${btcTrendLine}${btcWarning}` : '';
+            const titleTag = isHighMode ? 'Contexto favorable' : '⭐ Oportunidad destacada';
             await notifier.enviarAlerta(
-              `🟢 Contexto favorable confirmado: ${sym} (${ctx.score}/100)`,
+              `🟢 ${titleTag}: ${sym} (${ctx.score}/100)`,
               `${telegramReporter.formatContextBlock(ctx)}${btcExtra}\n\n🕯 <i>Confirmado en 2 lecturas sobre vela cerrada · solo informativo.</i>`,
               { rawHtml: true, category: 'favorable', symbol: sym }
             );
-          } else if (ctx.statusTone === 'warn') {
+          } else if (isHighMode && ctx.statusTone === 'warn') {
             const cdKey = `vol_${sym}`;
-            if (alerts.canSendEventAlert(cdKey, config.telegramAlertCooldownMin)) {
+            if (alerts.canSendEventAlert(cdKey, tgCfg.cooldownMin)) {
               alerts.markEventAlertSent(cdKey);
               await notifier.enviarAlerta(
                 `🟡 Alta volatilidad: ${sym}`,
@@ -166,10 +175,10 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
             }
           }
 
-          // 5b. Anomalia de volumen (>= 2.5x promedio 20 velas)
-          if (ctx.metrics && ctx.metrics.relVol >= 2.5) {
+          // 5b. Anomalia de volumen (>=2.5x en alta vigilancia, >=3.5x extremo en selectivo)
+          if (tgCfg.volSpikeAlerts && ctx.metrics && ctx.metrics.relVol >= volThreshold) {
             const cdKey = `volspike_${sym}`;
-            if (alerts.canSendEventAlert(cdKey, 90)) {
+            if (alerts.canSendEventAlert(cdKey, Math.max(90, tgCfg.cooldownMin))) {
               alerts.markEventAlertSent(cdKey);
               await notifier.enviarAlerta(
                 `📊 Pico de volumen: ${sym} (${ctx.metrics.relVol}×)`,
@@ -179,13 +188,13 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
             }
           }
 
-          // 5c. Toque cercano de Soporte/Resistencia automatico (<= 0.4%)
-          if (ctx.metrics) {
+          // 5c. Toque cercano de Soporte/Resistencia automatico (SOLO en modo 'alta' o si srAlerts activo)
+          if (tgCfg.srAlerts && ctx.metrics) {
             const sd = ctx.metrics.supportDistPct;
             const rd = ctx.metrics.resistanceDistPct;
             if (sd !== null && sd <= 0.4 && ctx.metrics.support) {
               const cdKey = `sup_${sym}`;
-              if (alerts.canSendEventAlert(cdKey, 180)) {
+              if (alerts.canSendEventAlert(cdKey, Math.max(120, tgCfg.cooldownMin))) {
                 alerts.markEventAlertSent(cdKey);
                 await notifier.enviarAlerta(
                   `🧱 ${sym} cerca de soporte (${ctx.metrics.support})`,
@@ -195,7 +204,7 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
               }
             } else if (rd !== null && rd <= 0.4 && ctx.metrics.resistance) {
               const cdKey = `res_${sym}`;
-              if (alerts.canSendEventAlert(cdKey, 180)) {
+              if (alerts.canSendEventAlert(cdKey, Math.max(120, tgCfg.cooldownMin))) {
                 alerts.markEventAlertSent(cdKey);
                 await notifier.enviarAlerta(
                   `🚧 ${sym} cerca de resistencia (${ctx.metrics.resistance})`,
@@ -208,11 +217,13 @@ function startMonitor({ getTrackerItems, stream, broadcastEvent }) {
         } catch (_) {}
       }
 
-      // 6. Reporte periodico de viabilidad y estado de posiciones
-      const reportEveryMs = config.telegramReportMin * 60 * 1000;
-      if (Date.now() - lastTelegramReportMs >= reportEveryMs) {
-        lastTelegramReportMs = Date.now();
-        await telegramReporter.sendFullReport(trackerItems, 'Reporte periódico');
+      // 6. Reporte periodico de viabilidad y estado (solo si periodicReports activo)
+      if (tgCfg.periodicReports) {
+        const reportEveryMs = config.telegramReportMin * 60 * 1000;
+        if (Date.now() - lastTelegramReportMs >= reportEveryMs) {
+          lastTelegramReportMs = Date.now();
+          await telegramReporter.sendFullReport(trackerItems, 'Reporte periódico');
+        }
       }
     } catch (_) {
       // no interrumpir servidor

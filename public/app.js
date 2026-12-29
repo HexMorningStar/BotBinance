@@ -2217,7 +2217,71 @@
         $('lim-used-badge').textContent = `Usado hoy: $${Number(lim.dailyUsedUsdt || 0).toFixed(2)}`;
       }
     } catch (_) { }
+
+    try {
+      const tg = await api('/api/settings/telegram');
+      if ($('tg-mode')) $('tg-mode').value = tg.mode || 'selectivo';
+      if ($('tg-min-score')) $('tg-min-score').value = tg.minScore ?? 78;
+      if ($('tg-cooldown')) $('tg-cooldown').value = tg.cooldownMin ?? 240;
+      if ($('tg-sr')) $('tg-sr').checked = Boolean(tg.srAlerts);
+      if ($('tg-vol')) $('tg-vol').checked = Boolean(tg.volSpikeAlerts);
+      if ($('tg-rep')) $('tg-rep').checked = Boolean(tg.periodicReports);
+      if ($('tg-mode-badge')) {
+        $('tg-mode-badge').textContent = String(tg.mode || 'selectivo').toUpperCase();
+        $('tg-mode-badge').className = `badge ${tg.mode === 'off' ? 'badge-red' : tg.mode === 'alta' ? 'badge-warn' : 'badge-green'} mono`;
+      }
+    } catch (_) { }
   }
+
+  $('tg-mode')?.addEventListener('change', (ev) => {
+    const m = ev.target.value;
+    if (m === 'selectivo') {
+      if ($('tg-min-score')) $('tg-min-score').value = 78;
+      if ($('tg-cooldown')) $('tg-cooldown').value = 240;
+      if ($('tg-sr')) $('tg-sr').checked = false;
+      if ($('tg-vol')) $('tg-vol').checked = true;
+      if ($('tg-rep')) $('tg-rep').checked = false;
+    } else if (m === 'alta') {
+      if ($('tg-min-score')) $('tg-min-score').value = 68;
+      if ($('tg-cooldown')) $('tg-cooldown').value = 60;
+      if ($('tg-sr')) $('tg-sr').checked = true;
+      if ($('tg-vol')) $('tg-vol').checked = true;
+      if ($('tg-rep')) $('tg-rep').checked = true;
+    }
+  });
+
+  $('sec-tg-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = $('btn-save-tg');
+    if (btn) btn.disabled = true;
+    try {
+      const payload = {
+        mode: $('tg-mode').value,
+        enabled: $('tg-mode').value !== 'off',
+        minScore: Number($('tg-min-score').value),
+        cooldownMin: Number($('tg-cooldown').value),
+        srAlerts: Boolean($('tg-sr').checked),
+        volSpikeAlerts: Boolean($('tg-vol').checked),
+        periodicReports: Boolean($('tg-rep').checked),
+      };
+      const res = await api('/api/settings/telegram', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      if ($('tg-mode-badge')) {
+        $('tg-mode-badge').textContent = res.mode.toUpperCase();
+        $('tg-mode-badge').className = `badge ${res.mode === 'off' ? 'badge-red' : res.mode === 'alta' ? 'badge-warn' : 'badge-green'} mono`;
+      }
+      setSecFeedback(
+        `Telegram guardado en modo ${res.mode.toUpperCase()} (score ≥${res.minScore}, cooldown ${res.cooldownMin}m).`,
+        'ok'
+      );
+    } catch (err) {
+      setSecFeedback(err.message, 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
   $('sec-limits-form')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();

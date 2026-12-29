@@ -35,12 +35,42 @@ async function handleCommand(text, getTrackerItems, stream) {
           '<code>/posiciones</code> — Operaciones abiertas en vivo\n' +
           '<code>/contexto</code> — Viabilidad 3TF, S/R y Order Book\n' +
           '<code>/alertas</code> — Auditoría de entregas y +4h/+24h\n' +
+          '<code>/modo [off|selectivo|alta]</code> — Cambiar modo de vigilancia\n' +
           '<code>/silenciar [min]</code> — Silencia avisos informativos (0 = reactivar)\n' +
           '<code>/pausa</code> — Activar Kill Switch (pausa compras)\n' +
           '<code>/reanudar</code> — Desactivar Kill Switch',
         { rawHtml: true, priority: 'critical' }
       );
       break;
+
+    case '/modo': {
+      const alerts = require('./alerts');
+      const m = String(arg || '').toLowerCase();
+      if (!['off', 'selectivo', 'alta'].includes(m)) {
+        const cur = alerts.getTelegramSettings();
+        await notifier.enviarAlerta(
+          '⚙️ Modo actual de Telegram',
+          `Modo: <b>${cur.mode.toUpperCase()}</b> (${cur.enabled ? 'ON' : 'OFF'})\n` +
+            `Score mínimo: <code>${cur.minScore}/100</code> · Cooldown: <code>${cur.cooldownMin} min</code>\n` +
+            `S/R: ${cur.srAlerts ? 'ON' : 'OFF'} · Vol.: ${cur.volSpikeAlerts ? 'ON' : 'OFF'} · Reportes: ${cur.periodicReports ? 'ON' : 'OFF'}\n\n` +
+            `Usa: <code>/modo off</code> · <code>/modo selectivo</code> · <code>/modo alta</code>`,
+          { rawHtml: true, priority: 'critical' }
+        );
+        break;
+      }
+      const next = alerts.setTelegramSettings({ mode: m });
+      const desc = m === 'off'
+        ? 'Solo recibirás alertas críticas de seguridad (SL, TP, OCO, Stream caído).'
+        : m === 'selectivo'
+          ? `Solo oportunidades fuertes (score ≥${next.minScore}, cooldown ${next.cooldownMin}m, picos de volumen extremos ≥3.5×). Sin spam de soporte/resistencia.`
+          : `Alta vigilancia (score ≥${next.minScore}, cooldown ${next.cooldownMin}m, soporte/resistencia, volumen ≥2.5× y reportes periódicos).`;
+      await notifier.enviarAlerta(
+        `✅ Modo cambiado a ${m.toUpperCase()}`,
+        desc,
+        { rawHtml: true, priority: 'critical' }
+      );
+      break;
+    }
 
     case '/alertas': {
       const db = require('./db');

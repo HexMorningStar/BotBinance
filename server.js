@@ -33,7 +33,7 @@ auth.validateStartupConfig();
 
 // Cargar overrides persistentes de limites operativos desde SQLite (sobreviven reinicios sin tocar config.env)
 try {
-  const savedLimits = db.getState('risk_limits', null);
+  const savedLimits = db.getJsonState('risk_limits', null);
   if (savedLimits && typeof savedLimits === 'object') {
     const mo = Number(savedLimits.maxOrderUsdt);
     const md = Number(savedLimits.maxDailyUsdt);
@@ -1403,7 +1403,7 @@ const server = http.createServer(async (req, res) => {
       config.maxDailyUsdt = Number(maxDailyUsdt.toFixed(2));
       config.maxOpenPositions = maxOpenPositions;
 
-      db.setState('risk_limits', {
+      db.setJsonState('risk_limits', {
         maxOrderUsdt: config.maxOrderUsdt,
         maxDailyUsdt: config.maxDailyUsdt,
         maxOpenPositions: config.maxOpenPositions,
@@ -1419,6 +1419,26 @@ const server = http.createServer(async (req, res) => {
         maxDailyUsdt: config.maxDailyUsdt,
         maxOpenPositions: config.maxOpenPositions,
         dailyUsedUsdt: logger.getDailyExecutedUsdt(),
+      });
+    }
+
+    // --- Configuracion dinamica de Telegram (off | selectivo | alta) ---
+    if (req.method === 'GET' && pathname === '/api/settings/telegram') {
+      return sendJson(res, 200, {
+        ...alerts.getTelegramSettings(),
+        mute: alerts.getMuteStatus(),
+        deliverySummary: db.getAlertLogSummary(),
+      });
+    }
+
+    if ((req.method === 'PUT' || req.method === 'POST') && pathname === '/api/settings/telegram') {
+      const body = await readJsonBody(req);
+      const next = alerts.setTelegramSettings(body || {});
+      logger.info(`Telegram actualizado: modo=${next.mode}, enabled=${next.enabled}, minScore=${next.minScore}, cooldown=${next.cooldownMin}m`);
+      return sendJson(res, 200, {
+        ok: true,
+        ...next,
+        mute: alerts.getMuteStatus(),
       });
     }
 
