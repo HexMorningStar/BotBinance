@@ -485,6 +485,40 @@
     ['ft-tl-green', 'fctx-tl-green'].forEach((id) => $(id)?.classList.toggle('is-active', s.tone === 'ok'));
     if ($('ft-assist-label')) $('ft-assist-label').textContent = s.title;
     if ($('ft-assist-reason')) $('ft-assist-reason').textContent = `${s.reason} · Sug.: ${s.side} ${s.leverage}× · $${s.marginUsdt} · TP +${s.tpPct}% / SL -${s.slPct}%.`;
+    updateScalpingChecklist();
+  }
+
+  function updateScalpingChecklist() {
+    const box = $('ft-scalp-check');
+    const ctx = state.lastContext;
+    if (!box || !ctx || !ctx.available) return;
+    const m = ctx.metrics || {};
+    const atr = Number(m.atrPct || 0);
+    const spread = Number(state.lastSpreadPct || m.spreadPct || 0);
+    const funding = Math.abs(Number(state.lastFundingPct || 0));
+    const slVal = Number($('fut-sl')?.value || 0);
+
+    const aligned = m.curTrend !== 'Lateral' && m.curTrend === m.htfTrend;
+    const spreadOk = spread <= 0.03;
+    const atrOk = atr >= 0.15 && atr <= 0.90;
+    const fundingOk = funding < 0.05;
+    const slOk = slVal >= atr * 1.2;
+
+    const checks = [
+      { ok: spreadOk, label: `Spread ${spread.toFixed(3)}% (≤0.03%)` },
+      { ok: aligned, label: `Tendencia ${state.interval}=${m.curTrend} · 1h=${m.htfTrend}` },
+      { ok: atrOk, label: `ATR ${atr}% (0.15–0.90%)` },
+      { ok: fundingOk, label: `Funding ${state.lastFundingPct}% (<0.05%)` },
+      { ok: slOk, label: `SL ${slVal}% ≥ 1.2× ATR (${(atr * 1.2).toFixed(2)}%)` },
+    ];
+    const score = checks.filter((c) => c.ok).length;
+    const badgeCls = score === 5 ? 'badge-green' : score >= 3 ? 'badge-warn' : 'badge-red';
+    const badgeTxt = score === 5 ? 'SCALP OK (5/5)' : score >= 3 ? `SCALP PRECAUCIÓN (${score}/5)` : `SCALP NO RECOMENDADO (${score}/5)`;
+
+    box.classList.remove('hidden');
+    box.innerHTML =
+      `<div style="margin-bottom:3px;"><span class="badge ${badgeCls}">${badgeTxt}</span></div>` +
+      checks.map((c) => `<span style="margin-right:8px; display:inline-block;">${c.ok ? '✅' : '⚠️'} ${c.label}</span>`).join('');
   }
 
   function updateViabilityCalc() {
@@ -569,6 +603,7 @@
       $('fctx-basis').textContent = `Basis: ${Number(m.basisPct || 0) >= 0 ? '+' : ''}${Number(m.basisPct || 0)}%`;
     }
     if ($('fctx-spread')) {
+      state.lastSpreadPct = m.spreadPct !== null && m.spreadPct !== undefined ? Number(m.spreadPct) : 0;
       $('fctx-spread').textContent = m.spreadPct !== null && m.spreadPct !== undefined ? `Spread: ${m.spreadPct}%` : 'Spread: —';
     }
 
@@ -831,6 +866,51 @@
     showFeedback(`Ticket asistido (${s.title}): ${s.side} ${s.leverage}× · $${s.marginUsdt} · TP +${s.tpPct}% / SL -${s.slPct}%.`, 'ok');
     doPreview();
   });
+
+  $('ft-btn-scalp')?.addEventListener('click', async () => {
+    // Cambia a temporalidad 5m si no esta en 5m para leer ATR y tendencia real de scalping
+    if (state.interval !== '5m') {
+      state.interval = '5m';
+      document.querySelectorAll('#fc-tf-group .tf-btn').forEach((x) => x.classList.toggle('active', x.dataset.tf === '5m'));
+      await Promise.all([loadKlines(300, true), loadMarketAndContext()]);
+    }
+    const ctx = state.lastContext;
+    if (!ctx || !ctx.available) return showFeedback('Aún cargando velas de 5m.', 'info');
+    const m = ctx.metrics || {};
+    const atr = Number(m.atrPct || 0.35);
+    const bear = m.curTrend === 'Bajista' && m.htfTrend === 'Bajista';
+    const side = bear ? 'SHORT' : 'LONG';
+
+    // SL fuera de ruido normal (min 0.65%, 1.25x ATR 5m) y TP equilibrado >=1.55x SL (min 1.0%)
+    const slPct = Number(Math.max(0.65, Math.min(1.5, atr * 1.25)).toFixed(2));
+    const tpPct = Number(Math.max(1.0, Math.min(2.4, slPct * 1.55)).toFixed(2));
+    const lev = atr > 0.9 ? 1 : Math.min(3, Number(state.status?.maxLeverage || 3));
+    const riskUsd = Math.max(0.5, Number($('fut-risk-usd')?.value || 1.25));
+    const feePct = 0.07; // Maker entrada (0.02%) + Taker salida SL (0.05%)
+    const idealNotional = riskUsd / ((slPct + feePct) / 100);
+    const effNotional = Math.max(idealNotional, state.minNotional);
+    const safeMargin = computeSafeMarginForMinNotional(effNotional, lev, state.lastPrice, state.stepSize);
+
+    state.side = side;
+    state.orderType = 'LIMIT';
+    state.leverage = lev;
+    $('btn-side-long').classList.toggle('active', side === 'LONG');
+    $('btn-side-short').classList.toggle('active', side === 'SHORT');
+    $('btn-ot-limit')?.classList.add('active');
+    $('btn-ot-market')?.classList.remove('active');
+    document.querySelectorAll('.lev-btn').forEach((x) => x.classList.toggle('active', Number(x.dataset.lev) === lev));
+    $('fut-margin').value = safeMargin;
+    $('fut-tp').value = tpPct;
+    $('fut-sl').value = slPct;
+    if ($('fut-entry-tag')) $('fut-entry-tag').value = 'Scalping 5m';
+    $('fut-btn-exec').textContent = state.status?.dryRun ? `Simular ${side}` : `Ejecutar ${side}`;
+
+    updateScalpingChecklist();
+    showFeedback(`Preset ⚡ Scalping 5m listo: ${side} ${lev}× LIMIT Maker (0.02%) · $${safeMargin} · TP +${tpPct}% / SL -${slPct}%. Revisa el checklist antes de confirmar.`, 'ok');
+    doPreview();
+  });
+
+  ['fut-sl', 'fut-tp'].forEach((id) => $(id)?.addEventListener('input', updateScalpingChecklist));
 
   ['fv-capital', 'fv-risk-pct', 'fv-sl', 'fv-lev'].forEach((id) => {
     $(id)?.addEventListener('input', updateViabilityCalc);

@@ -125,6 +125,11 @@ async function previewFuturesOrder({
   }
   if (spreadPct >= 0.08) {
     warnings.push(`Spread amplio (${spreadPct}%): baja liquidez momentánea.`);
+  } else if (tp <= 1.2 && spreadPct >= 0.04) {
+    warnings.push(`Scalping: spread (${spreadPct}%) elevado para un TP corto (${tp}%).`);
+  }
+  if (tp < 0.7) {
+    warnings.push(`TP muy corto (${tp}%): comisiones + slippage pueden comerse >15% de la ganancia.`);
   }
   if (markDiffPct >= 0.25) {
     warnings.push(`Diferencia alta entre Mark Price y Last Price (${markDiffPct}%).`);
@@ -220,12 +225,16 @@ async function executeFuturesOrder(params) {
       return { simulated: true, preview: pv };
     }
 
-    // Freno por racha de 2 SL seguidos en el dia UTC (anti revenge-trading)
+    // Freno por racha de 2 SL seguidos en el dia UTC (anti revenge-trading) + tope diario anti-sobreoperar
     const todayUtc = new Date().toISOString().slice(0, 10);
     const recentToday = db.getFuturesEvents(50).filter((r) => String(r.ts).slice(0, 10) === todayUtc && r.status !== 'SIMULACION');
     const slStreak = recentToday.slice(0, 2).filter((r) => String(r.close_reason || '').toUpperCase().includes('SL')).length;
     if (slStreak >= 2) {
       throw new Error('Freno diario activo: 2 Stop Loss seguidos hoy (UTC). Descansa y retoma mañana.');
+    }
+    const maxTradesDay = Math.max(1, Number(process.env.FUTURES_MAX_TRADES_DAY || 8));
+    if (recentToday.length >= maxTradesDay) {
+      throw new Error(`Tope diario anti-sobreoperar alcanzado (${recentToday.length}/${maxTradesDay} operaciones reales hoy UTC).`);
     }
 
     if (!config.hasFuturesCredentials()) {

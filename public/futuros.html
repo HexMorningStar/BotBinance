@@ -128,9 +128,13 @@
               <div id="ft-assist-box" style="background:var(--surface-2); border:1px solid var(--border); border-left:3px solid var(--duck); border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:11.5px;">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
                   <strong id="ft-assist-label">Analizando mercado...</strong>
-                  <button id="ft-btn-assist" type="button" class="btn btn-outline btn-sm" title="Rellena Dirección, Apalancamiento, Margen (ajustado al stepSize real), TP y SL según el mercado.">✨ Asistir llenado</button>
+                  <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                    <button id="ft-btn-assist" type="button" class="btn btn-outline btn-sm" title="Rellena Dirección, Apalancamiento, Margen (ajustado al stepSize real), TP y SL según el mercado.">✨ Asistir</button>
+                    <button id="ft-btn-scalp" type="button" class="btn btn-primary btn-sm" title="Activa el preset seguro de Scalping 5m: LIMIT Maker (0.02%), SL ≥1.25× ATR(5m), TP ≥1.55× SL, etiqueta Scalping 5m y verifica checklist 5/5. NO ejecuta ninguna orden.">⚡ Scalping 5m</button>
+                  </div>
                 </div>
                 <div id="ft-assist-reason" class="muted" style="margin-top:4px; line-height:1.35;">Evalúa tendencia 3TF, ATR(14), funding y mínimo real del contrato.</div>
+                <div id="ft-scalp-check" class="muted hidden" style="margin-top:6px; padding-top:6px; border-top:1px dashed var(--border); font-size:11px; line-height:1.4;"></div>
               </div>
 
               <form id="fut-form" class="form">
@@ -197,6 +201,7 @@
                   <label for="fut-entry-tag">Motivo / etiqueta <span class="muted">(opcional)</span></label>
                   <input id="fut-entry-tag" type="text" maxlength="50" placeholder="Ej. Rebote EMA20, Confluencia 3TF..." />
                   <div class="quick-chips" style="margin-top:5px;">
+                    <button type="button" class="chip-btn fut-tag-chip" data-tag="Scalping 5m">Scalping 5m</button>
                     <button type="button" class="chip-btn fut-tag-chip" data-tag="Rebote EMA20">Rebote EMA20</button>
                     <button type="button" class="chip-btn fut-tag-chip" data-tag="Confluencia 3TF">Confluencia 3TF</button>
                     <button type="button" class="chip-btn fut-tag-chip" data-tag="Soporte clave">Soporte clave</button>
