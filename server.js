@@ -504,23 +504,29 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/futures/context') {
       const symbol = (urlObj.searchParams.get('symbol') || 'BTCUSDT').trim().toUpperCase();
-      const interval = (urlObj.searchParams.get('interval') || '15m').trim();
+      const mode = (urlObj.searchParams.get('mode') || 'normal').trim().toLowerCase() === 'scalping' ? 'scalping' : 'normal';
+      const defaultIv = mode === 'scalping' ? '5m' : '15m';
+      const interval = (urlObj.searchParams.get('interval') || defaultIv).trim();
+      const htf1Iv = mode === 'scalping' ? '15m' : '1h';
+      const htf2Iv = mode === 'scalping' ? '1h' : '4h';
       const [candles, htf1, htf2, orderBook, premium] = await Promise.all([
         futuresExchange.getKlines(symbol, interval, 150),
-        futuresExchange.getKlines(symbol, '1h', 100).catch(() => null),
-        futuresExchange.getKlines(symbol, '4h', 100).catch(() => null),
+        futuresExchange.getKlines(symbol, htf1Iv, 100).catch(() => null),
+        futuresExchange.getKlines(symbol, htf2Iv, 100).catch(() => null),
         futuresExchange.getOrderBookSnapshot(symbol, 20).catch(() => null),
         futuresExchange.getPremiumIndex(symbol).catch(() => null),
       ]);
-      const ctx = analytics.analyzeEntryContext({
+      const ctx = analytics.analyzeFuturesContext({
         symbol,
         interval,
+        mode,
         candles,
-        htfInterval: '1h',
+        htfInterval: htf1Iv,
         htfCandles: htf1 || candles,
-        htf2Interval: '4h',
+        htf2Interval: htf2Iv,
         htf2Candles: htf2 || htf1 || candles,
         orderBook,
+        premium,
       });
       ctx.premium = premium;
       return sendJson(res, 200, ctx);
@@ -550,10 +556,17 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/futures/account') {
       if (!config.hasFuturesCredentials()) {
+        // Ambiente de pruebas (paper trading) persistente en SQLite con $200 iniciales
+        const paperInitial = Number(db.getState('futures_paper_initial', '200')) || 200;
+        const events = db.getFuturesEvents(100);
+        const simMarginLocked = events
+          .filter((e) => e.status === 'SIMULACION')
+          .reduce((s, e) => s + Number(e.margin_usdt || 0), 0);
         return sendJson(res, 200, {
           hasCredentials: false,
-          totalWalletBalance: 0,
-          availableBalance: 0,
+          isPaper: true,
+          totalWalletBalance: paperInitial,
+          availableBalance: Number(Math.max(0, paperInitial - simMarginLocked).toFixed(2)),
           totalUnrealizedProfit: 0,
           positions: [],
           openOrders: [],
@@ -567,10 +580,18 @@ const server = http.createServer(async (req, res) => {
       ]);
       return sendJson(res, 200, {
         hasCredentials: true,
+        isPaper: false,
         ...acct,
         openOrders,
         income,
       });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/futures/paper-balance') {
+      const body = await readJsonBody(req);
+      const amount = Math.min(100000, Math.max(10, Number(body.amount || 200)));
+      db.setState('futures_paper_initial', String(amount));
+      return sendJson(res, 200, { ok: true, totalWalletBalance: amount });
     }
 
     if (req.method === 'GET' && pathname === '/api/futures/events') {

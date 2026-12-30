@@ -640,8 +640,142 @@ function runContextBacktest({
   };
 }
 
+/**
+ * Contexto de entrada especializado para Futuros USDS-M segun el estilo:
+ *  - mode='normal': intradia/swing (15m + 1h + 4h), peso en tendencia, rango, funding y S/R.
+ *  - mode='scalping': rapido (5m + 15m + 1h), peso en spread, volumen activo, ATR operable y alineacion corta.
+ * Ambos devuelven desglose transparente (base 50 + factors/pros/cons) y sugerencia TP/SL acorde.
+ */
+function analyzeFuturesContext({
+  symbol,
+  interval = '15m',
+  mode = 'normal',
+  candles,
+  htfCandles = null,
+  htf2Candles = null,
+  htfInterval = null,
+  htf2Interval = null,
+  orderBook = null,
+  premium = null,
+}) {
+  const isScalp = String(mode || '').toLowerCase() === 'scalping';
+  const tf1 = htfInterval || (isScalp ? '15m' : '1h');
+  const tf2 = htf2Interval || (isScalp ? '1h' : '4h');
+
+  const base = analyzeEntryContext({
+    symbol,
+    interval,
+    candles,
+    htfInterval: tf1,
+    htfCandles,
+    htf2Interval: tf2,
+    htf2Candles,
+    orderBook,
+  });
+  if (!base || !base.available) return base;
+
+  const m = base.metrics;
+  const factors = [...(base.factors || [])];
+  let score = base.score;
+  const fundingPct = premium ? Number(premium.lastFundingPct || 0) : 0;
+  const spreadPct = orderBook ? Number(orderBook.spreadPct || 0) : Number(m.spreadPct || 0);
+
+  const pushAdj = (key, label, impact, detail) => {
+    score += impact;
+    factors.push({ key, label, impact, kind: impact > 0 ? 'pro' : impact < 0 ? 'con' : 'neutral', detail });
+  };
+
+  if (isScalp) {
+    // Reglas estrictas de Scalping 5m
+    if (spreadPct <= 0.02) {
+      pushAdj('sc_spread', 'Spread muy bajo', 8, `Spread excelente (${spreadPct.toFixed(3)}%) para entradas cortas Maker.`);
+    } else if (spreadPct >= 0.04) {
+      pushAdj('sc_spread', 'Spread alto (scalp)', -14, `Spread amplio (${spreadPct.toFixed(3)}%): erosiona el margen en scalping.`);
+    }
+
+    if (m.atrPct >= 0.15 && m.atrPct <= 0.75) {
+      pushAdj('sc_atr', 'Volatilidad ideal scalp', 6, `ATR(${interval}) ${m.atrPct}%: rango sano para metas cortas sin ruido extremo.`);
+    } else if (m.atrPct < 0.15) {
+      pushAdj('sc_atr', 'Mercado muy quieto', -10, `ATR(${interval}) ${m.atrPct}%: poco movimiento para alcanzar TP antes de comisiones.`);
+    } else if (m.atrPct > 0.90) {
+      pushAdj('sc_atr', 'Mechas peligrosas', -14, `ATR(${interval}) ${m.atrPct}%: demasiado volátil para SL corto de scalping.`);
+    }
+
+    if (m.relVol >= 1.2) {
+      pushAdj('sc_vol', 'Volumen activo', 7, `Volumen ${m.relVol}× facilita ejecuciones limpias LIMIT Maker.`);
+    } else if (m.relVol < 0.65) {
+      pushAdj('sc_vol', 'Volumen muy bajo', -8, `Volumen ${m.relVol}×: riesgo de falsas rupturas o quedar lateral.`);
+    }
+
+    if (m.curTrend === 'Lateral') {
+      pushAdj('sc_chop', 'Mercado lateral (chop)', -12, `Sin dirección clara en ${interval}: el scalping suele desgastarse en rangos.`);
+    }
+
+    if (Math.abs(fundingPct) >= 0.05) {
+      pushAdj('sc_fund', 'Funding elevado', -6, `Funding ${fundingPct}% alto para la dirección saturada.`);
+    }
+  } else {
+    // Reglas adicionales de Futuros Normal (intradia / swing)
+    if (Math.abs(fundingPct) >= 0.08) {
+      pushAdj('fn_fund', 'Funding extremo', -14, `Funding ${fundingPct}%/8h: drenaje fuerte si mantienes la posición.`);
+    } else if (Math.abs(fundingPct) >= 0.05) {
+      pushAdj('fn_fund', 'Funding elevado', -6, `Funding ${fundingPct}%/8h: vigila el costo por mantener abierta.`);
+    } else if (Math.abs(fundingPct) <= 0.015) {
+      pushAdj('fn_fund', 'Funding saludable', 4, `Funding bajo (${fundingPct}%/8h): costo de mantenimiento mínimo.`);
+    }
+  }
+
+  score = Math.round(clamp(score, 0, 100));
+
+  let statusLabel = 'Neutral';
+  let statusTone = 'neutral';
+  if (isScalp && (m.atrPct > 0.90 || spreadPct >= 0.04)) {
+    statusLabel = 'No apto scalp';
+    statusTone = 'err';
+  } else if (!isScalp && m.atrPct >= 1.2) {
+    statusLabel = 'Alta volatilidad';
+    statusTone = 'warn';
+  } else if (score >= 65) {
+    statusLabel = isScalp ? 'Scalp favorable' : 'Favorable';
+    statusTone = 'ok';
+  } else if (score <= 38) {
+    statusLabel = 'Extendido / Riesgo';
+    statusTone = 'err';
+  }
+
+  const slPct = isScalp
+    ? Number(clamp(m.atrPct * 1.25, 0.65, 1.5).toFixed(2))
+    : Number(clamp(m.atrPct * 1.6, 0.8, 3.5).toFixed(2));
+  const tpPct = isScalp
+    ? Number(clamp(Math.max(slPct * 1.55, 1.0), 1.0, 2.4).toFixed(2))
+    : Number(clamp(Math.max(slPct * 1.6, 1.2), 1.2, 6.0).toFixed(2));
+
+  return {
+    ...base,
+    mode: isScalp ? 'scalping' : 'normal',
+    modeLabel: isScalp ? 'Scalping 5m (5m / 15m / 1h)' : 'Futuros normal (15m / 1h / 4h)',
+    score,
+    statusLabel,
+    statusTone,
+    factors,
+    pros: factors.filter((f) => f.impact > 0),
+    cons: factors.filter((f) => f.impact < 0),
+    notes: factors.filter((f) => f.impact !== 0).map((f) => `${f.impact > 0 ? `+${f.impact}` : f.impact} ${f.label}: ${f.detail}`),
+    suggestion: {
+      ...base.suggestion,
+      slTriggerPct: slPct,
+      slLimitPct: Number((slPct + 0.12).toFixed(2)),
+      tpPct,
+      note: isScalp
+        ? `Scalping: SL 1.25× ATR(${interval}) · TP ≥1.55× SL · usar LIMIT Maker (0.02%).`
+        : `Normal: SL 1.6× ATR(${interval}) · TP ≥1.6× SL · ISOLATED 2×–3×.`,
+    },
+  };
+}
+
 module.exports = {
   analyzeEntryContext,
+  analyzeFuturesContext,
   runContextBacktest,
   findNearbySupportResistance,
   inferTrend,

@@ -5,6 +5,7 @@
     status: null,
     symbol: 'BTCUSDT',
     interval: '15m',
+    contextMode: 'normal',
     side: 'LONG',
     orderType: 'LIMIT',
     leverage: 2,
@@ -569,7 +570,7 @@
   async function loadMarketAndContext() {
     const [m, ctx] = await Promise.all([
       api(`/api/futures/market?symbol=${encodeURIComponent(state.symbol)}`),
-      api(`/api/futures/context?symbol=${encodeURIComponent(state.symbol)}&interval=${encodeURIComponent(state.interval)}`),
+      api(`/api/futures/context?symbol=${encodeURIComponent(state.symbol)}&interval=${encodeURIComponent(state.interval)}&mode=${encodeURIComponent(state.contextMode)}`),
     ]);
     const prem = m.premium || {};
     state.minNotional = Number((m.filters && m.filters.minNotional) || state.minNotional || 50);
@@ -612,12 +613,17 @@
       b.textContent = ctx.statusLabel.toUpperCase();
       b.className = `badge ${ctx.statusTone === 'ok' ? 'badge-green' : ctx.statusTone === 'warn' ? 'badge-warn' : ctx.statusTone === 'err' ? 'badge-red' : 'badge-neutral'}`;
       $('fctx-score').textContent = `${ctx.score}/100`;
+      if ($('fctx-mode-pill')) $('fctx-mode-pill').textContent = ctx.modeLabel || state.contextMode;
       $('fctx-range').textContent = `${ctx.metrics.rangePosPct}%`;
       $('fctx-rsi').textContent = ctx.metrics.rsi14 ?? '—';
       $('fctx-atr').textContent = `${ctx.metrics.atrPct}%`;
       $('fctx-ema').textContent = `${ctx.metrics.distEma20Pct >= 0 ? '+' : ''}${ctx.metrics.distEma20Pct}%`;
       $('fctx-vol').textContent = `${ctx.metrics.relVol}×`;
       $('fctx-htf').textContent = ctx.metrics.htfTrend;
+      const ul = $('fctx-notes');
+      if (ul) {
+        ul.innerHTML = (ctx.notes || []).slice(0, 6).map((n) => `<li>${n}</li>`).join('');
+      }
     }
 
     updateTicketAssistant();
@@ -720,13 +726,14 @@
     $('fut-btn-exec').textContent = st.dryRun ? `Simular ${state.side}` : `Ejecutar ${state.side}`;
     if ($('fut-side-sync')) $('fut-side-sync').textContent = `Sync: ${new Date().toLocaleTimeString('es-SV', { hour12: false })}`;
 
-    if (acct.hasCredentials) {
-      $('fk-balance').textContent = `$${Number(acct.totalWalletBalance || 0).toFixed(2)}`;
+    if (acct.hasCredentials || acct.isPaper) {
+      const labelSuffix = acct.isPaper ? ' (Paper)' : '';
+      $('fk-balance').textContent = `$${Number(acct.totalWalletBalance || 0).toFixed(2)}${labelSuffix}`;
       $('fk-avail').textContent = `Disponible: $${Number(acct.availableBalance || 0).toFixed(2)}`;
       const up = Number(acct.totalUnrealizedProfit || 0);
       $('fk-upnl').textContent = `${up >= 0 ? '+' : '-'}$${Math.abs(up).toFixed(4)}`;
       $('fk-upnl').className = `kpi-value mono ${up > 0 ? 'text-green' : up < 0 ? 'text-red' : ''}`;
-      $('fk-pos-count').textContent = `${(acct.positions || []).length} posiciones abiertas`;
+      $('fk-pos-count').textContent = acct.isPaper ? 'Ambiente de pruebas activo' : `${(acct.positions || []).length} posiciones abiertas`;
       if ($('nav-fut-pos-count')) $('nav-fut-pos-count').textContent = String((acct.positions || []).length);
     } else {
       $('fk-balance').textContent = 'Sin claves';
@@ -867,7 +874,34 @@
     doPreview();
   });
 
+  function setContextMode(mode) {
+    state.contextMode = mode === 'scalping' ? 'scalping' : 'normal';
+    $('fctx-mode-normal')?.classList.toggle('btn-primary', state.contextMode === 'normal');
+    $('fctx-mode-normal')?.classList.toggle('btn-outline', state.contextMode !== 'normal');
+    $('fctx-mode-scalp')?.classList.toggle('btn-primary', state.contextMode === 'scalping');
+    $('fctx-mode-scalp')?.classList.toggle('btn-outline', state.contextMode !== 'scalping');
+    loadMarketAndContext();
+  }
+  $('fctx-mode-normal')?.addEventListener('click', () => setContextMode('normal'));
+  $('fctx-mode-scalp')?.addEventListener('click', () => setContextMode('scalping'));
+  $('fv-reset-paper')?.addEventListener('click', async () => {
+    try {
+      await api('/api/futures/paper-balance', { method: 'POST', body: JSON.stringify({ amount: 200 }) });
+      if ($('fv-capital')) $('fv-capital').value = 200;
+      updateViabilityCalc();
+      await loadStatusAndAccount();
+      showFeedback('Saldo de ambiente de pruebas reiniciado a $200.00 USDT.', 'ok');
+    } catch (err) {
+      showFeedback(err.message, 'err');
+    }
+  });
+
   $('ft-btn-scalp')?.addEventListener('click', async () => {
+    state.contextMode = 'scalping';
+    $('fctx-mode-normal')?.classList.remove('btn-primary');
+    $('fctx-mode-normal')?.classList.add('btn-outline');
+    $('fctx-mode-scalp')?.classList.add('btn-primary');
+    $('fctx-mode-scalp')?.classList.remove('btn-outline');
     // Cambia a temporalidad 5m si no esta en 5m para leer ATR y tendencia real de scalping
     if (state.interval !== '5m') {
       state.interval = '5m';
